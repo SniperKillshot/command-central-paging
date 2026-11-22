@@ -150,7 +150,7 @@ class LiveSession:
                 x = samples.astype(np.float64) / 32768
                 rms = float(np.sqrt(np.mean(x * x)))
                 if gain is None and rms > 0.01:
-                    gain = min(10 ** (-18 / 20) / rms, 10 ** (12 / 20))
+                    gain = min(10 ** (dsp.PAGE_LEVEL_DB / 20) / rms, 10 ** (12 / 20))
                 y = np.clip(x * (gain or 1.0), -0.89, 0.89)
                 try:
                     frame = enc.encode(dsp.to_pcm16(y).tolist())

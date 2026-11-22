@@ -13,11 +13,11 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
-from src.audio.dsp import RATE, read_wav, resample
+from src.audio.dsp import RATE, normalize, read_wav, resample
 
 logger = logging.getLogger(__name__)
 
-LEVEL = 0.5   # -6 dBFS: loud, but leaves the vocoder headroom
+LEVEL = 0.5   # generation level; render_with_tones sets the final level (dsp.PAGE_LEVEL_DB)
 
 
 def _snap(*freqs):
@@ -164,14 +164,14 @@ class SoundLibrary:
 
     def render_with_tones(self, name: str):
         """(8 kHz float audio, tone track). The track holds the generated tone
-        frequencies per sample (NaN where unknown, e.g. for WAV files)."""
+        frequencies per sample (NaN where unknown, e.g. for WAV files). Every
+        sound comes out at the same level, dsp.PAGE_LEVEL_DB."""
         custom = self._custom_files()
         if name in custom:
             x, rate = read_wav(custom[name])
             x = resample(x, rate, RATE)
-            peak = np.max(np.abs(x)) if x.size else 0
-            x = x * (0.9 / peak) if peak > 0.9 else x
-            return x, np.full((x.size, 2), np.nan)
+            return normalize(x), np.full((x.size, 2), np.nan)
         if name in BUILTIN:
-            return BUILTIN[name]['make']()
+            x, track = BUILTIN[name]['make']()
+            return normalize(x), track
         raise KeyError(f"unknown sound '{name}'")

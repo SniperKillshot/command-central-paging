@@ -64,16 +64,26 @@ def resample(x: np.ndarray, rate_in: int, rate_out: int = RATE) -> np.ndarray:
     return y[p_out:y.size - p_out]
 
 
-def condition_voice(x: np.ndarray, target_rms_db: float = -18.0, peak_db: float = -1.0) -> np.ndarray:
-    """Remove DC, bring speech to a consistent loudness, and keep peaks below
-    full scale so the vocoder never sees clipping."""
-    if x.size == 0:
+PAGE_LEVEL_DB = -28.0   # everything sent on air (tones, speech, mic), dBFS RMS while sounding
+
+
+def active_rms(x: np.ndarray) -> float:
+    """RMS of the sounding part only (the loudest 20 ms blocks), so pauses and
+    the gaps in pulsed tones don't pull the measurement down."""
+    block = RATE // 50
+    n = x.size // block
+    if n == 0:
+        return float(np.sqrt(np.mean(x * x))) if x.size else 0.0
+    rms = np.sqrt(np.mean(x[:n * block].reshape(n, block) ** 2, axis=1))
+    return float(np.percentile(rms, 90))
+
+
+def normalize(x: np.ndarray, target_rms_db: float = PAGE_LEVEL_DB, peak_db: float = -1.0) -> np.ndarray:
+    """Scale to target_rms_db (measured by active_rms), keeping peaks below peak_db."""
+    level = active_rms(x)
+    if level < 1e-6:
         return x
-    x = x - np.mean(x)
-    rms = np.sqrt(np.mean(x * x))
-    if rms < 1e-6:
-        return x
-    x = x * (10 ** (target_rms_db / 20) / rms)
+    x = x * (10 ** (target_rms_db / 20) / level)
     peak = np.max(np.abs(x))
     limit = 10 ** (peak_db / 20)
     if peak > limit:
@@ -81,11 +91,18 @@ def condition_voice(x: np.ndarray, target_rms_db: float = -18.0, peak_db: float 
     return x
 
 
-def condition_recording(x: np.ndarray, target_rms_db: float = -18.0, peak_db: float = -1.0,
+def condition_voice(x: np.ndarray, target_rms_db: float = PAGE_LEVEL_DB, peak_db: float = -1.0) -> np.ndarray:
+    """Remove DC and bring speech to a consistent loudness, keeping peaks below
+    full scale so the vocoder never sees clipping."""
+    if x.size == 0:
+        return x
+    return normalize(x - np.mean(x), target_rms_db, peak_db)
+
+
+def condition_recording(x: np.ndarray, target_rms_db: float = PAGE_LEVEL_DB, peak_db: float = -1.0,
                         max_gain_db: float = 24.0) -> np.ndarray:
-    """Microphone audio: like condition_voice, but loudness is judged on the
-    speech only (the loudest 20 ms blocks), so pauses don't make it boost
-    background noise, and the boost is capped."""
+    """Microphone audio: like condition_voice, but the boost is capped so a
+    quiet recording doesn't turn into amplified background noise."""
     if x.size == 0:
         return x
     x = x - np.mean(x)
@@ -97,12 +114,9 @@ def condition_recording(x: np.ndarray, target_rms_db: float = -18.0, peak_db: fl
         prev_y = a * (prev_y + v - prev_x)
         prev_x = v
         y[i] = prev_y
-    block = RATE // 50
-    n = y.size // block
-    if n == 0:
+    if y.size < RATE // 50:
         return y
-    rms = np.sqrt(np.mean(y[:n * block].reshape(n, block) ** 2, axis=1))
-    speech = np.percentile(rms, 90)
+    speech = active_rms(y)
     if speech < 1e-6:
         return y
     gain = min(10 ** (target_rms_db / 20) / speech, 10 ** (max_gain_db / 20))

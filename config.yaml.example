@@ -113,6 +113,7 @@ p25:
   lead_in_ms: 500            # silence before the audio, so radios and repeaters key up and sync in time
   sound_gap_ms: 400          # between the alert sound and the speech
   tail_ms: 300
+  # Everything sent (alert sounds, speech, live mic) is levelled to -28 dBFS RMS; these add on top.
   voice_gain_db: 0
   sound_gain_db: 0
   max_call_seconds: 120

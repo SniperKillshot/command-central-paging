@@ -37,6 +37,7 @@ SID_STD_DEFAULT = 0x001
 
 NET_CTRL_GRANT_DEMAND = 0x80
 NET_CTRL_SWITCH_OVER = 0x20
+NET_CTRL_GRANT_ENCRYPT = 0x08   # on a grant demand (and every LDU) of an encrypted call
 
 # (frame type, offset in packet, frame length) for DFSI voice frames 1-9 / 10-18
 LDU1_LAYOUT = ((0x62, 24, 22), (0x63, 46, 14), (0x64, 60, 17), (0x65, 77, 17), (0x66, 94, 17),
@@ -196,6 +197,13 @@ def tdu(p: CallParams, control_byte: int = 0) -> bytes:
     _header(buf, DUID_TDU, p, control_byte)
     buf[23] = MSG_HDR_SIZE
     return bytes(buf)
+
+
+def grant_demand(p: CallParams, encrypted: bool = False) -> bytes:
+    """The TDU that opens a call from the network, as dvmconsole sends it. A
+    trunked site with a dedicated control channel only assigns a voice
+    channel when it sees this; without it, the call never reaches RF."""
+    return tdu(p, NET_CTRL_GRANT_DEMAND | (NET_CTRL_GRANT_ENCRYPT if encrypted else 0))
 
 
 def ldu_imbe(packet: bytes):

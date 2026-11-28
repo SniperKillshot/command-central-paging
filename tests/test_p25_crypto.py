@@ -143,6 +143,7 @@ class CallTests(unittest.TestCase):
         _, pkts = self.call(C.ALGO_AES, AES_KEY)
         mi = MI
         for k, pkt in enumerate(pkts):
+            self.assertEqual(pkt[14], F.NET_CTRL_GRANT_ENCRYPT, 'control byte marks the call encrypted')
             if k % 2 == 0:
                 self.assertEqual(C.ldu1_header_sync(pkt), (C.ALGO_AES, 0x561, mi))
                 lc_svc = pkt[F.LDU1_LAYOUT[2][1] + 3]
@@ -186,6 +187,12 @@ class CallTests(unittest.TestCase):
         frames = frames_for(0.36)
         self.assertEqual(C.build_ldu(self.P, 0, frames[:9]), F.ldu1(self.P, frames[:9], 0, F.FRAME_TYPE_HDU_VALID))
         self.assertEqual(C.build_ldu(self.P, 1, frames[9:18]), F.ldu2(self.P, frames[9:18], 0))
+
+    def test_grant_demand_flags(self):
+        self.assertEqual(F.grant_demand(self.P)[14], F.NET_CTRL_GRANT_DEMAND)
+        self.assertEqual(F.grant_demand(self.P, encrypted=True)[14],
+                         F.NET_CTRL_GRANT_DEMAND | F.NET_CTRL_GRANT_ENCRYPT)
+        self.assertEqual(F.grant_demand(self.P)[22], F.DUID_TDU)
 
 
 class PathTests(unittest.TestCase):

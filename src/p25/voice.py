@@ -24,6 +24,18 @@ logger = logging.getLogger(__name__)
 LDU_SECONDS = 0.18
 FRAMES_PER_LDU = 9
 MIN_PREBUFFER_FRAMES = 18
+END_TDUS = 4                # terminators at call end, as dvmconsole sends
+
+
+def send_grant_demand(peer, params: F.CallParams, stream_id: int, encrypted: bool) -> bool:
+    """Ask the site for a voice channel before the first LDU of a call."""
+    return peer.send(dvm.Func.PROTOCOL, dvm.PROTOCOL_P25, F.grant_demand(params, encrypted),
+                     stream_id, dvm.END_OF_CALL_SEQ)
+
+
+def send_call_end(peer, params: F.CallParams, stream_id: int) -> None:
+    for _ in range(END_TDUS):
+        peer.send(dvm.Func.PROTOCOL, dvm.PROTOCOL_P25, F.tdu(params, 0), stream_id, dvm.END_OF_CALL_SEQ)
 
 
 @dataclass
@@ -152,6 +164,8 @@ class VoiceCall:
         secure = f', {ALGO_NAMES[self.encryptor.algo]} key 0x{self.encryptor.kid:X}' if self.encryptor else ''
         logger.info(f"P25 call start: TG {p.dst_id} from RID {p.src_id}, {total / 50:.1f}s, stream {stream_id}{secure}")
         try:
+            if not send_grant_demand(self.peer, p, stream_id, self.encryptor is not None):
+                return self._end(stream_id, False, 'failed', 'network send failed', t0, 0, tdu=False)
             for k in range(n_ldus):
                 need = (k + 1) * FRAMES_PER_LDU
                 if len(enc.out) < need:
@@ -191,8 +205,7 @@ class VoiceCall:
 
     def _end(self, stream_id, ok, status, detail, t0, ldus, tdu=True) -> TxResult:
         if tdu and self.peer.connected:
-            self.peer.send(dvm.Func.PROTOCOL, dvm.PROTOCOL_P25, F.tdu(self.params, 0),
-                           stream_id, dvm.END_OF_CALL_SEQ)
+            send_call_end(self.peer, self.params, stream_id)
         secs = time.monotonic() - t0
         (logger.info if ok else logger.warning)(f"P25 call end: TG {self.params.dst_id}: {detail}")
         return TxResult(ok, status, detail, secs, ldus)

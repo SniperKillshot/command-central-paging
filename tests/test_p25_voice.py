@@ -16,7 +16,7 @@ from src.p25 import frames as F
 from src.p25.imbe import IMBEEncoder, PyIMBEEncoder, pack_frame_vector, silence_frame
 from src.p25.mbe_decoder import IMBEDecoder, PyIMBEDecoder, decode_to_pcm
 from src.p25.pager import P25Pager
-from src.p25.voice import encode_pcm, pcm_to_frames
+from src.p25.voice import END_TDUS, encode_pcm, pcm_to_frames
 from src.paging import MockBackend, P25Backend
 from src.settings_store import SettingsStore
 from src.web_ui import Services, create_app
@@ -279,11 +279,15 @@ class VoiceCallTests(unittest.TestCase):
         self.connect()
         result = self.pager().page(TG, 'Test page', sound='triple_beep')
         self.assertTrue(result.ok, result.detail)
-        self.assertTrue(wait_for(lambda: self.fne.p25 and self.fne.p25[-1].payload[22] == F.DUID_TDU))
+        self.assertTrue(wait_for(lambda: sum(f.payload[22] == F.DUID_TDU for f in self.fne.p25) == 1 + END_TDUS))
         pkts = self.fne.p25
-        duids = [f.payload[22] for f in pkts]
-        self.assertEqual(duids[-1], F.DUID_TDU)
-        voice = pkts[:-1]
+        # a grant demand first, so a trunked site assigns a voice channel
+        self.assertEqual(pkts[0].payload[22], F.DUID_TDU)
+        self.assertEqual(pkts[0].payload[14], F.NET_CTRL_GRANT_DEMAND)
+        self.assertEqual(pkts[0].seq, dvm.END_OF_CALL_SEQ)
+        self.assertEqual([f.payload[22] for f in pkts[-END_TDUS:]], [F.DUID_TDU] * END_TDUS)
+        self.assertTrue(all(f.payload[14] == 0 for f in pkts[1:]))
+        voice = pkts[1:-END_TDUS]
         self.assertGreaterEqual(len(voice), 4)
         self.assertEqual(len(voice) % 2, 0)
         self.assertEqual([f.payload[22] for f in voice], [F.DUID_LDU1, F.DUID_LDU2] * (len(voice) // 2))
@@ -293,7 +297,7 @@ class VoiceCallTests(unittest.TestCase):
         self.assertTrue(all(int.from_bytes(f.payload[8:11], 'big') == TG for f in pkts))
         self.assertTrue(all(int.from_bytes(f.payload[5:8], 'big') == SRC_RID for f in pkts))
         # paced like a radio: one LDU every 180 ms
-        gaps = np.diff(self.fne.p25_times[:len(voice)])
+        gaps = np.diff(self.fne.p25_times[1:1 + len(voice)])
         self.assertAlmostEqual(float(np.median(gaps)), 0.18, delta=0.03)
         # and the audio inside decodes to something with energy
         imbe = [fr for f in voice for fr in F.ldu_imbe(f.payload)]
@@ -304,8 +308,8 @@ class VoiceCallTests(unittest.TestCase):
         result = self.pager().page(TG, 'Test page')
         self.assertFalse(result.ok)
         self.assertIn('rejected by the FNE', result.detail)
-        self.assertTrue(wait_for(lambda: self.fne.p25[-1].payload[22] == F.DUID_TDU))
-        self.assertLessEqual(len(self.fne.p25), 4)
+        self.assertTrue(wait_for(lambda: sum(f.payload[22] == F.DUID_TDU for f in self.fne.p25) == 1 + END_TDUS))
+        self.assertLessEqual(len(self.fne.p25), 1 + 3 + END_TDUS)
 
     def test_readiness_checks(self):
         self.connect()

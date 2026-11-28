@@ -262,6 +262,7 @@ class CallEncryptor:
         return replace(p, alg_id=self.algo, key_id=self.kid, mi=self.mi)
 
     def ldu(self, p: F.CallParams, k: int, imbe: Sequence[bytes], control_byte: int = 0) -> bytes:
+        control_byte |= F.NET_CTRL_GRANT_ENCRYPT     # fnecore marks every encrypted LDU
         if k % 2 == 0:
             return F.ldu1(self.params(p), crypt_ldu(self.algo, self._ks, imbe, False), control_byte,
                           F.FRAME_TYPE_HDU_VALID)

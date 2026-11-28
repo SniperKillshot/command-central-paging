@@ -26,7 +26,7 @@ from src.dvm import protocol as dvm
 from src.p25 import frames as F
 from src.p25.crypto import build_ldu
 from src.p25.imbe import FRAME, IMBEEncoder, VocoderError, silence_frame
-from src.p25.voice import FRAMES_PER_LDU, LDU_SECONDS, encode_pcm
+from src.p25.voice import FRAMES_PER_LDU, LDU_SECONDS, encode_pcm, send_call_end, send_grant_demand
 from src.state import record_dispatch
 
 logger = logging.getLogger(__name__)
@@ -237,6 +237,8 @@ class LiveSession:
                 t['refused'] = refusal
                 logger.warning(f"Live talk: TG {t['tgid']} {refusal}")
                 continue
+            if k == 0:
+                send_grant_demand(self.peer, t['params'], t['stream'], t.get('encryptor') is not None)
             pkt = build_ldu(t['params'], k, imbe, 0, t.get('encryptor'))
             if self.peer.send(dvm.Func.PROTOCOL, dvm.PROTOCOL_P25, pkt, t['stream'], k):
                 live += 1
@@ -246,8 +248,7 @@ class LiveSession:
         secs = ldus * LDU_SECONDS
         for t in self.targets:
             if self.peer.connected:
-                self.peer.send(dvm.Func.PROTOCOL, dvm.PROTOCOL_P25, F.tdu(t['params'], 0),
-                               t['stream'], dvm.END_OF_CALL_SEQ)
+                send_call_end(self.peer, t['params'], t['stream'])
             self.peer.forget_call(t['stream'])
             note = detail
             if t['refused']:

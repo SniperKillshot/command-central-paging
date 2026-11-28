@@ -15,13 +15,14 @@ from src.dvm import FNEPeer
 from src.dvm.rest import FNEDirectory
 from src.events import EventDetector
 from src.forewarned_client import ForewarnedClient
+from src.home_assistant import HAOverride
 from src.p25.crypto import KeyStore
 from src.p25.live import LiveTalk
 from src.p25.pager import P25Pager
 from src.p25.rx_audio import RxAudio
 from src.paging import create_backends
 from src.settings_store import SettingsStore
-from src.state import record_events, update_dvm_state, update_paging_destinations
+from src.state import record_events, update_dvm_state, update_manual_override, update_paging_destinations
 from src.web_ui import Services, create_app
 
 logging.basicConfig(
@@ -107,9 +108,17 @@ def main():
     )
     forewarned_client.start()
 
+    override = None            # Forewarned's manual override switches, through Home Assistant
+    ha_settings = config.get('home_assistant', default={}) or {}
+    if ha_settings.get('token'):
+        override = HAOverride(ha_settings, on_status=update_manual_override)
+        override.start()
+    else:
+        logger.info("Manual override disabled (home_assistant.token is not set)")
+
     services = Services(dispatcher=dispatcher, destinations=destinations, tts=tts,
                         sounds=sounds, settings=settings, pager=pager, console=console,
-                        rx_audio=rx_audio)
+                        rx_audio=rx_audio, override=override)
     host = config.get('web', 'host', default='0.0.0.0')
     port = config.get('web', 'port', default=5000)
     # HTTPS alongside, so another PC's browser can use its microphone

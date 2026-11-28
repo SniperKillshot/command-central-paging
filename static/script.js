@@ -110,6 +110,60 @@ function updateDvm(state) {
     document.getElementById('dvm-error').textContent = dvm.last_error || 'none';
 }
 
+let overrideBusy = false;
+
+function updateOverride(state) {
+    const ov = state.manual_override || {};
+    const fwLevel = ((state.forewarned || {}).local_alert_state || {}).level || 'none';
+    for (const b of document.querySelectorAll('.override-btn')) {
+        const level = b.dataset.level;
+        b.classList.toggle('active', ov.level === level);
+        b.disabled = !ov.available || overrideBusy || !(ov.entities || {})[level];
+    }
+    document.getElementById('override-clear').disabled = !ov.available || overrideBusy || !ov.level;
+    if (overrideBusy) return;
+
+    let text, kind = '';
+    if (!ov.enabled) {
+        text = 'Not configured (home_assistant.token)';
+    } else if (ov.error) {
+        text = ov.error;
+        kind = 'error';
+    } else if (!ov.available) {
+        text = 'Connecting to Home Assistant...';
+    } else if (!ov.level) {
+        text = 'No override - Forewarned sets the level';
+    } else {
+        text = `Override on: ${formatLevel(ov.level)}`;
+        if (fwLevel !== ov.level) {
+            // helpers (input_boolean) are read on Forewarned's periodic check; MQTT switches at once
+            const helpers = String((ov.entities || {})[ov.level] || '').startsWith('input_boolean.');
+            text += ` - waiting for Forewarned${helpers ? ' (its next check, up to a few minutes)' : ''}`;
+        }
+        kind = 'ok';
+    }
+    if (ov.missing && ov.missing.length && ov.available) text += ` (no entity for ${ov.missing.join(', ')})`;
+    setStatus('override-status', text, kind);
+}
+
+async function setOverride(level) {
+    const question = level === 'none'
+        ? 'Clear the manual override? Forewarned goes back to setting the level itself.'
+        : `Set a manual ${formatLevel(level)} override? This changes Forewarned's alert level and runs its ${formatLevel(level)} routines and pages.`;
+    if (!window.confirm(question)) return;
+    overrideBusy = true;
+    setStatus('override-status', 'Sending to Home Assistant...');
+    try {
+        await apiPost('/api/override', { level });
+    } catch (e) {
+        overrideBusy = false;
+        setStatus('override-status', e.message, 'error');
+        return;
+    }
+    overrideBusy = false;
+    refreshState();
+}
+
 async function refreshState() {
     try {
         const response = await fetch('/api/state');
@@ -119,6 +173,7 @@ async function refreshState() {
         updateFooter(state);
         updateDispatches(state);
         updateDvm(state);
+        updateOverride(state);
     } catch (e) {
         // Network hiccup polling our own backend - leave last-known state on
         // screen rather than clearing it, and let the next poll retry.
@@ -127,6 +182,10 @@ async function refreshState() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    for (const b of document.querySelectorAll('.override-btn')) {
+        b.addEventListener('click', () => setOverride(b.dataset.level));
+    }
+    document.getElementById('override-clear').addEventListener('click', () => setOverride('none'));
     refreshState();
     setInterval(refreshState, POLL_INTERVAL_MS);
 });

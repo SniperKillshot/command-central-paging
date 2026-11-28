@@ -19,7 +19,10 @@ app_state: Dict[str, Any] = {
         'weather_alerts': [],
         'eoc_states': {},
     },
+    # Forewarned's manual override switches in Home Assistant (see
+    # src/home_assistant.py for the full field list).
     'manual_override': {
+        'enabled': False,
         'level': None,
     },
     'paging': {
@@ -53,9 +56,9 @@ def update_forewarned_state(*, reachable: bool, status: Optional[Dict[str, Any]]
             app_state['forewarned']['eoc_states'] = status.get('eoc_states', {})
 
 
-def update_manual_override(level: Optional[str]) -> None:
+def update_manual_override(status: Dict[str, Any]) -> None:
     with _lock:
-        app_state['manual_override']['level'] = level
+        app_state['manual_override'] = status
 
 
 def update_paging_destinations(destinations: list) -> None:

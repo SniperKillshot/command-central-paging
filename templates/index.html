@@ -19,7 +19,16 @@
     <main class="container">
         <section class="panel">
             <h2>Manual Override</h2>
-            <p class="panel-note">Not yet wired up - Phase 2</p>
+            <div id="override-buttons" class="override-buttons">
+                <button class="override-btn override-advisory" data-level="advisory">Advisory</button>
+                <button class="override-btn override-watch" data-level="watch">Watch</button>
+                <button class="override-btn override-warning" data-level="warning">Warning</button>
+                <button class="override-btn override-emergency" data-level="emergency">Emergency</button>
+            </div>
+            <div class="button-row">
+                <button id="override-clear" class="btn-secondary">Clear override</button>
+            </div>
+            <p id="override-status" class="form-status">Not configured (home_assistant.token)</p>
         </section>
 
         <section class="panel">

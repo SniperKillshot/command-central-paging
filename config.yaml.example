@@ -11,15 +11,21 @@ forewarned:
   # env override: FOREWARNED_PUSH_TOKEN
   push_token: ""
 
+# Manual override of Forewarned's alert level, from the dashboard. Forewarned
+# reads it from four on/off entities in Home Assistant; this turns them on
+# and off. Blank token = the override panel stays disabled.
 home_assistant:
   base_url: "http://homeassistant.local:8123"
   token: ""          # long-lived access token (Settings > Profile > Security)
                       # env override: HA_TOKEN
-  entities:
-    advisory: input_boolean.forewarned_manual_advisory
-    watch: input_boolean.forewarned_manual_watch
-    warning: input_boolean.forewarned_manual_warning
-    emergency: input_boolean.forewarned_manual_emergency
+  # Found automatically: switch.forewarned_manual_<level> when Forewarned
+  # uses MQTT (applies at once), else the input_boolean.forewarned_manual_<level>
+  # helpers (applied on Forewarned's next check). Set only to use others.
+  entities: {}
+  #  advisory: input_boolean.forewarned_manual_advisory
+  #  watch: input_boolean.forewarned_manual_watch
+  #  warning: input_boolean.forewarned_manual_warning
+  #  emergency: input_boolean.forewarned_manual_emergency
 
 # Not used until Phase 3 (CME SIP paging).
 cme:

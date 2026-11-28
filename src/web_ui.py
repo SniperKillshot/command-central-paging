@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, Optional
 
 from flask import Flask, Response, jsonify, render_template, request, send_file
 
+from src.home_assistant import HAError
 from src.p25.live import LiveError
 from src.p25.rx_audio import MSG_KEEPALIVE, message as rx_message
 from src.state import snapshot, update_forewarned_state
@@ -35,6 +36,7 @@ class Services:
     pager: Any = None          # P25Pager - renders/previews audio even without an FNE link
     console: Any = None        # DispatchConsole - the /dispatch screen
     rx_audio: Any = None       # RxAudio - calls heard, for listening on the console
+    override: Any = None       # HAOverride - Forewarned's manual override switches
 
 
 def create_app(on_status: Optional[Callable[[Dict[str, Any]], int]] = None,
@@ -98,6 +100,22 @@ def create_app(on_status: Optional[Callable[[Dict[str, Any]], int]] = None,
         update_forewarned_state(reachable=True, status=status)
         pages = on_status(status) if on_status else 0
         return jsonify({'success': True, 'pages_queued': pages})
+
+    # -- manual override -------------------------------------------------------
+
+    @app.route('/api/override', methods=['POST'])
+    @require_token
+    def api_override():
+        """Set Forewarned's manual override: {"level": "advisory" | "watch" |
+        "warning" | "emergency" | "none"}. Returns the override status."""
+        if svc.override is None:
+            return jsonify({'error': 'manual override not configured (home_assistant.token)'}), 503
+        try:
+            return jsonify(svc.override.set_level(body().get('level')))
+        except ValueError as e:
+            return jsonify({'error': str(e)}), 400
+        except HAError as e:
+            return jsonify({'error': str(e)}), 502
 
     # -- destinations & manual paging -----------------------------------------
 

@@ -16,12 +16,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     'home_assistant': {
         'base_url': 'http://homeassistant.local:8123',
         'token': '',
-        'entities': {
-            'advisory': 'input_boolean.forewarned_manual_advisory',
-            'watch': 'input_boolean.forewarned_manual_watch',
-            'warning': 'input_boolean.forewarned_manual_warning',
-            'emergency': 'input_boolean.forewarned_manual_emergency',
-        },
+        'entities': {},    # empty: found automatically (src/home_assistant.py)
     },
     'cme': {
         'sip_server': '',

@@ -9,7 +9,7 @@ POCSAG) fits the same pluggable backend interface.
 
 Standalone Python/Flask service - not a Home Assistant addon.
 
-## Status: Phase 1 (skeleton + Forewarned polling)
+## Status: Phase 2 (manual override)
 
 Currently implemented:
 - Background poller reads Forewarned's `GET /api/status` on an interval
@@ -21,11 +21,34 @@ Currently implemented:
 - **P25 voice paging**: text-to-speech or alert sounds sent as P25 group
   voice calls, with a selectable voice, on rules or on command (see below)
 - **Dispatch console** with talkgroup tiles, listening and live talk (see below)
+- **Manual override** of Forewarned's alert level through Home Assistant (see below)
 
 Not yet implemented (see the project plan for phasing):
-- Phase 2: manual override controls (calls Home Assistant's own service API)
 - Phase 3: Cisco CME SIP paging
 - Phase 4: further RF backends (two-tone, POCSAG)
+
+## Manual override
+
+The dashboard's Manual Override panel sets Forewarned's alert level by hand,
+for drills, tests or a situation Forewarned can't see. Forewarned reads the
+override from four on/off entities in Home Assistant (its
+`MANUAL_SWITCHES.md`); the highest one on wins. Setting a level turns that
+one on and the others off, and Clear turns them all off.
+
+Set `home_assistant.base_url` and `home_assistant.token` (a long-lived access
+token, or the `HA_TOKEN` env var). The entities are found automatically:
+
+| Forewarned runs with | Entities | Takes effect |
+|---|---|---|
+| MQTT | `switch.forewarned_manual_<level>` | at once |
+| no MQTT | `input_boolean.forewarned_manual_<level>` helpers | on Forewarned's next check |
+
+`home_assistant.entities` overrides the names. The panel polls the entities
+every 5 s, so changes made in Home Assistant show too, and it says when
+Forewarned hasn't picked up a new level yet. Once it does, the change goes
+through the usual `level_changed` routing rules like any other. The API is
+`POST /api/override` with `{"level": "warning"}` (or `"none"`), behind
+`web.api_token` when that is set.
 
 ## Automatic paging on Forewarned changes
 

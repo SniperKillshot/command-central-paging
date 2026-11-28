@@ -375,6 +375,28 @@ Keys are read from `config.yaml` only. The FNE's key management
 (over-the-air key requests) is not supported. Keep `config.yaml` private; it
 is git-ignored.
 
+## Settings page
+
+`http://<host>:5000/settings` (linked from the dashboard footer and the
+dispatch console) edits, from the browser:
+
+- **Automatic paging**: the rules for what Forewarned's changes page. Each
+  rule picks the changes it answers (alert level changed, BOM warning
+  issued / updated / cancelled, LDMG status changed), any conditions (e.g.
+  level at least warning, event contains "severe thunderstorm", state is
+  "stand up"), the destinations, the signalling first (an alert tone or
+  QCII targets), and the message - the event's default, a custom one with
+  `{placeholders}`, or none (signalling only). A preview shows the message
+  filled from example data. Rules can be turned off, reordered and deleted.
+- **Signalling**: the QCII (two-tone) pagers - name, ID, two-tone, single
+  tone or a stack of other pagers, tones in Hz, code or group-tone (each
+  shown resolved to Hz as you type) - and the tone timing.
+
+Saving checks everything first (and won't remove a pager a rule still
+sends), takes effect at once, and keeps it in `data/settings.json`, which
+from then on replaces `alert_routing.rules` / `two_tone` in config.yaml.
+"Reset to config.yaml" goes back. If `web.api_token` is set, saving needs it.
+
 ## Dispatch console
 
 `http://<host>:5000/dispatch` is a full-screen radio console, made for a
@@ -396,6 +418,12 @@ touchscreen but usable with a mouse and keyboard:
   a time.
 - **Alert tones** and **spoken messages** go to the selected talkgroups
   through the same queue as automatic pages.
+- **Signalling**: choose *QCII (Two-Tone)* and tick one or more targets
+  (the `two_tone:` pagers) in the Targets dropdown. **Send tones** sends
+  them to the selected talkgroups, stacked in one call (in config order);
+  while targets are chosen they also go first, in place of the alert tone,
+  before a spoken message or live talk. The choice is remembered per
+  browser. Two-tone pagers are not offered as alert tone buttons.
 
 **Edit tiles** (top bar) adds, removes, renames, recolours and reorders
 tiles, adds talkgroups the FNE reports active with one tap, and picks which

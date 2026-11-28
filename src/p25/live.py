@@ -300,6 +300,10 @@ class LiveTalk:
             self._tone_cache[sound] = encode_pcm(*self._lead_audio(sound))
         return self._tone_cache[sound], None
 
+    def clear_cache(self) -> None:
+        """Forget encoded lead tones (two-tone pagers were changed)."""
+        self._tone_cache.clear()
+
     def prepare(self, sound: str) -> None:
         """Encode a sound's lead frames now rather than on first use."""
         self._lead(sound)

@@ -246,5 +246,68 @@ class ConsoleApiTests(unittest.TestCase):
         self.assertEqual(len(self.backend.sent), 3)
 
 
+
+class SignallingTests(unittest.TestCase):
+    """QCII (two-tone) targets: their own list, not alert tone buttons, and
+    sent stacked in one call ahead of a page or live talk."""
+    PAGERS = {'pagers': [{'id': 'patchy', 'name': 'Patchy', 'tones': [625.0, 1062.5]},
+                         {'id': 'station_1', 'name': 'Station 1', 'tones': ['111', '125']},
+                         {'id': 'all_call', 'name': 'All call', 'tones': ['6-1']}]}
+
+    def setUp(self):
+        from src.audio.tones import SoundLibrary
+        from src.audio.two_tone import TwoTone
+        set_dvm()
+        self.sounds = SoundLibrary('', TwoTone(self.PAGERS))
+        self.backend = FakeBackend()
+        self.dispatcher = Dispatcher([], DESTINATIONS, {'p25': self.backend}, sound_exists=self.sounds.exists)
+        self.console = DispatchConsole(SETTINGS, DESTINATIONS, self.dispatcher, self.sounds)
+        app = create_app(services=Services(dispatcher=self.dispatcher, console=self.console))
+        self.client = app.test_client()
+
+    def tearDown(self):
+        self.dispatcher.shutdown()
+        state.update_dvm_state({'enabled': False})
+
+    def test_pagers_listed_apart_from_alert_tones(self):
+        s = self.console.state()
+        self.assertEqual([p['id'] for p in s['pagers']], ['patchy', 'station_1', 'all_call'])
+        self.assertEqual(s['pagers'][0], {'id': 'patchy', 'name': 'Patchy', 'tones': '625 / 1062.5 Hz'})
+        self.assertFalse({'patchy', 'station_1', 'all_call'} & {t['id'] for t in s['tones']})
+        self.assertIn('alert_tone', {t['id'] for t in s['tones']})
+        self.assertFalse({'patchy'} & {t['id'] for t in self.console.editor()['available_tones']})
+
+    def test_targets_are_stacked_in_config_order(self):
+        two = self.sounds.two_tone
+        self.assertEqual(self.console.signalling('hi_lo', ['all_call', 'patchy']), 'two_tone:patchy+all_call')
+        self.assertEqual(self.console.signalling('hi_lo', ['station_1']), 'station_1')
+        self.assertEqual(self.console.signalling('hi_lo', None), 'hi_lo')          # no targets: the alert tone
+        self.assertEqual(two.sequence('two_tone:patchy+all_call'), [(625.0, 1062.5), (1153.4,)])
+        self.assertTrue(self.sounds.exists('two_tone:station_1+patchy'))
+        with self.assertRaises(ValueError):
+            self.console.signalling(None, ['nope'])
+
+    def test_activity_names_the_pagers(self):
+        self.assertEqual(self.console.sound_label('two_tone:patchy+all_call'), 'QCII Patchy + All call')
+        self.assertEqual(self.console.sound_label('station_1'), 'QCII Station 1')
+        self.assertEqual(self.console.sound_label('two_tone:111/125'), 'QCII 349 / 746.8 Hz')
+        self.assertEqual(self.console.sound_label('hi_lo'), 'hi_lo')
+
+    def test_page_api_sends_the_targets_first(self):
+        r = self.client.post('/api/dispatch/page', json={'talkgroups': [1001, 2002], 'sound': 'hi_lo',
+                                                         'pagers': ['station_1', 'patchy']})
+        self.assertEqual(r.status_code, 202, r.get_json())
+        r = self.client.post('/api/dispatch/page', json={'talkgroups': [1001], 'message': 'Turn out',
+                                                         'pagers': ['all_call']})
+        self.assertEqual(r.status_code, 202, r.get_json())
+        r = self.client.post('/api/dispatch/page', json={'talkgroups': [1001], 'pagers': ['ghost']})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('ghost', r.get_json()['error'])
+        self.dispatcher.shutdown()
+        sent = [(x['dest']['talkgroup'], x['sound'], x['message']) for x in self.backend.sent]
+        self.assertEqual(sent, [('1001', 'two_tone:patchy+station_1', ''), ('2002', 'two_tone:patchy+station_1', ''),
+                                ('1001', 'all_call', 'Turn out')])
+
+
 if __name__ == '__main__':
     unittest.main()

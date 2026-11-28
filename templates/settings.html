@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Settings - Command Central Paging</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='settings.css') }}">
+</head>
+<body>
+    <header class="topbar">
+        <a class="top-link" href="/">&#8592; Dashboard</a>
+        <h1>Settings</h1>
+        <nav class="tabs" role="tablist">
+            <button id="tab-routing" class="tab" role="tab" aria-selected="true" aria-controls="panel-routing">Automatic paging</button>
+            <button id="tab-signalling" class="tab" role="tab" aria-selected="false" aria-controls="panel-signalling">Signalling</button>
+        </nav>
+        <a class="top-link" href="/dispatch">Dispatch &#8594;</a>
+    </header>
+
+    <main>
+        <!-- Automatic paging: what Forewarned's changes page, where, and how -->
+        <section id="panel-routing" class="panel" role="tabpanel" aria-labelledby="tab-routing">
+            <div class="panel-head">
+                <div>
+                    <h2>Automatic paging</h2>
+                    <p class="intro">Pages sent when Forewarned reports a change. Each rule picks the changes it
+                        answers, any conditions, where it pages, the signalling first, and the message spoken.</p>
+                </div>
+                <span id="routing-source" class="source"></span>
+            </div>
+            <ol id="rules" class="rules"></ol>
+            <button id="rule-add" class="add-btn">+ Add rule</button>
+            <div class="savebar">
+                <p id="routing-status" class="status" role="status" aria-live="polite"></p>
+                <button id="routing-reset" class="btn-secondary">Reset to config.yaml</button>
+                <button id="routing-save" class="btn-primary" disabled>Save rules</button>
+            </div>
+        </section>
+
+        <!-- Signalling: the two-tone (QCII) pagers -->
+        <section id="panel-signalling" class="panel hidden" role="tabpanel" aria-labelledby="tab-signalling">
+            <div class="panel-head">
+                <div>
+                    <h2>QCII (Two-Tone) pagers</h2>
+                    <p class="intro">Each pager is a target in the dispatch console's Signalling list and can be
+                        sent by an automatic paging rule. Tones in Hz (<code>625.0</code>), as a Quik-Call II code
+                        (<code>111</code>) or as group-tone (<code>1-1</code>).</p>
+                </div>
+                <span id="signalling-source" class="source"></span>
+            </div>
+            <div class="pager-head" aria-hidden="true">
+                <span>Name</span><span>ID</span><span>Type</span><span>Tones</span><span></span>
+            </div>
+            <ol id="pagers" class="pagers"></ol>
+            <button id="pager-add" class="add-btn">+ Add pager</button>
+
+            <h3>Timing</h3>
+            <div class="timing">
+                <label>Tone A <input id="t-tone_a_ms" type="number" min="0" max="30000" step="50"> ms</label>
+                <label>Tone B <input id="t-tone_b_ms" type="number" min="0" max="30000" step="50"> ms</label>
+                <label>Single long tone <input id="t-long_tone_ms" type="number" min="0" max="30000" step="50"> ms</label>
+                <label>Gap between stacked pagers <input id="t-stack_gap_ms" type="number" min="0" max="30000" step="50"> ms</label>
+            </div>
+            <p class="hint">Standard Quik-Call II: tone A 1000 ms, tone B 3000 ms, a single tone 8000 ms.</p>
+
+            <div class="savebar">
+                <p id="signalling-status" class="status" role="status" aria-live="polite"></p>
+                <button id="signalling-reset" class="btn-secondary">Reset to config.yaml</button>
+                <button id="signalling-save" class="btn-primary" disabled>Save pagers</button>
+            </div>
+        </section>
+    </main>
+
+    <datalist id="dl-levels"></datalist>
+    <datalist id="dl-direction"><option value="escalation"><option value="deescalation"></datalist>
+    <datalist id="dl-eoc"></datalist>
+
+    <script src="{{ url_for('static', filename='settings.js') }}"></script>
+</body>
+</html>

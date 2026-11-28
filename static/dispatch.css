@@ -272,8 +272,55 @@ button:disabled { cursor: not-allowed; }
 .ptt-meter span { display: block; height: 100%; width: 0; background: #a5d6a7; transition: width 0.05s linear; }
 
 .lead-row { display: flex; align-items: center; gap: 10px; }
-.lead-row label { white-space: nowrap; color: var(--muted); }
+.lead-row label, .lead-label { white-space: nowrap; color: var(--muted); min-width: 5.6em; }
 .lead-row select { flex: 1; }
+.lead-row select:disabled { opacity: 0.5; }
+
+/* Signalling: QCII two-tone targets, a multi-select dropdown. The list opens
+   in place (pushing the controls down) rather than floating, so it is never
+   clipped by the scrolling column and stays easy to hit by touch. */
+.qcii { display: flex; flex-direction: column; gap: 8px; }
+.multi { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.multi-btn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 44px;
+    padding: 8px 10px;
+    background: var(--tile);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    text-align: left;
+}
+.multi-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.multi-btn::after { content: ''; flex: none; border: 6px solid transparent; border-top-color: var(--muted); margin-top: 6px; }
+.multi-btn[aria-expanded="true"] { border-color: var(--amber); }
+.multi-btn[aria-expanded="true"]::after { border-top-color: transparent; border-bottom-color: var(--amber); margin: 0 0 6px; }
+.multi-btn.chosen { border-color: #6d5a1f; background: #3d3420; font-weight: 600; }
+.multi-list {
+    display: flex;
+    flex-direction: column;
+    max-height: 260px;
+    overflow-y: auto;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+}
+.multi-opt { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 12px; cursor: pointer; }
+.multi-opt + .multi-opt { border-top: 1px solid var(--line); }
+.multi-opt input { width: 24px; height: 24px; flex: none; accent-color: var(--amber); }
+.multi-opt .opt-name { font-weight: 600; }
+.multi-opt .opt-tones { margin-left: auto; color: var(--muted); font-size: 0.85rem; white-space: nowrap; }
+.multi-opt:has(input:checked) { background: #2a2416; }
+.multi-empty { padding: 12px; color: var(--muted); }
+.multi-foot { display: flex; gap: 8px; padding: 6px; border-top: 1px solid var(--line); }
+.multi-foot .mini-btn { flex: 1; }
+.qcii .lead-row { align-items: flex-start; }
+.qcii .lead-label { line-height: 44px; }
+.qcii-actions { display: flex; align-items: center; gap: 10px; }
+.qcii-send { flex: none; min-height: 48px; padding: 0 16px; white-space: nowrap; }
+.qcii-actions .hint { color: var(--muted); font-size: 0.85rem; }
 
 select, textarea {
     background: var(--tile);
@@ -589,4 +636,8 @@ kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-fa
     .editor-row .tg-in { grid-column: 1 / -1; }
     .editor-row .name-in { grid-column: 1 / -1; }
     .editor-row .swatches { grid-column: 1 / -1; }
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .multi-opt:hover, .multi-btn:hover { background: var(--tile-hi); }
 }

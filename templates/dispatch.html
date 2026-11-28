@@ -22,6 +22,7 @@
         <div id="alert" class="pill alert-none">Alert: NONE</div>
         <button id="controls-toggle" class="top-link edit-open controls-toggle" aria-controls="controls" aria-expanded="true" title="Hide or show the paging and talk panel">Paging</button>
         <button id="edit-open" class="top-link edit-open" title="Add, remove, rename and reorder tiles">Edit tiles</button>
+        <a class="top-link" href="/settings" title="Automatic paging rules and QCII pagers">Settings</a>
         <div id="clock" class="clock">--:--:--</div>
     </header>
 
@@ -49,6 +50,30 @@
                 <span id="ptt-sub" class="ptt-sub">Select a talkgroup first</span>
                 <span class="ptt-meter"><span id="ptt-level"></span></span>
             </button>
+
+            <div class="group signalling">
+                <div class="lead-row">
+                    <label for="signalling">Signalling</label>
+                    <select id="signalling">
+                        <option value="">None</option>
+                        <option value="qcii">QCII (Two-Tone)</option>
+                    </select>
+                </div>
+                <div id="qcii-box" class="qcii hidden">
+                    <div class="lead-row">
+                        <span class="lead-label" id="qcii-label">Targets</span>
+                        <div class="multi">
+                            <button id="qcii-toggle" class="multi-btn" aria-haspopup="true" aria-expanded="false"
+                                    aria-labelledby="qcii-label qcii-toggle-text"><span id="qcii-toggle-text">Choose targets</span></button>
+                            <div id="qcii-list" class="multi-list hidden" role="group" aria-labelledby="qcii-label"></div>
+                        </div>
+                    </div>
+                    <div class="qcii-actions">
+                        <button id="qcii-send" class="speak-btn qcii-send" disabled>Send tones</button>
+                        <span id="qcii-hint" class="hint">Also sent before a spoken message or talk</span>
+                    </div>
+                </div>
+            </div>
 
             <div class="lead-row">
                 <label for="lead-tone">Alert first</label>

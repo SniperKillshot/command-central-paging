@@ -135,6 +135,8 @@ footer {
     background: var(--bg-card);
 }
 
+.footer-link { color: var(--primary); text-decoration: none; }
+
 /* Touchscreen: everything below should use large, thumb-friendly targets once
    the override/paging panels are wired up in later phases. */
 button {

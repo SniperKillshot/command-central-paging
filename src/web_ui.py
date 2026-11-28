@@ -37,6 +37,7 @@ class Services:
     console: Any = None        # DispatchConsole - the /dispatch screen
     rx_audio: Any = None       # RxAudio - calls heard, for listening on the console
     override: Any = None       # HAOverride - Forewarned's manual override switches
+    admin: Any = None          # Admin - the settings page (two-tone pagers, routing rules)
 
 
 def create_app(on_status: Optional[Callable[[Dict[str, Any]], int]] = None,
@@ -224,13 +225,15 @@ def create_app(on_status: Optional[Callable[[Dict[str, Any]], int]] = None,
     @app.route('/api/dispatch/page', methods=['POST'])
     @require_token
     def api_dispatch_page():
-        """{"talkgroups": [1001, 2002], "message": "...", "sound": "hi_lo"}"""
+        """{"talkgroups": [1001, 2002], "message": "...", "sound": "hi_lo",
+        "pagers": ["station_1", ...]}. pagers: two-tone pagers sent first, in
+        one call, in place of the sound."""
         if svc.console is None:
             return jsonify({'error': 'dispatch console not configured'}), 503
         b = body()
         try:
             n = svc.console.page(b.get('talkgroups'), str(b.get('message') or '')[:MAX_TEXT],
-                                 b.get('sound') or None)
+                                 b.get('sound') or None, b.get('pagers') or None)
         except (KeyError, ValueError, RuntimeError) as e:
             return jsonify({'error': str(e).strip("'\"")}), 400
         return jsonify({'queued': n}), 202
@@ -239,13 +242,14 @@ def create_app(on_status: Optional[Callable[[Dict[str, Any]], int]] = None,
     @require_token
     def api_dispatch_talk():
         """Recorded speech: body is raw little-endian 16-bit mono PCM;
-        ?talkgroups=1001,2002&rate=48000[&sound=alert_tone]"""
+        ?talkgroups=1001,2002&rate=48000[&sound=alert_tone][&pagers=station_1,station_2]"""
         if svc.console is None:
             return jsonify({'error': 'dispatch console not configured'}), 503
         tgs = [t for t in request.args.get('talkgroups', '').split(',') if t.strip()]
         try:
             rate = int(request.args.get('rate', '0'))
-            n = svc.console.talk(tgs, request.get_data(cache=False), rate, request.args.get('sound') or None)
+            n = svc.console.talk(tgs, request.get_data(cache=False), rate, request.args.get('sound') or None,
+                                 request.args.get('pagers') or None)
         except (KeyError, ValueError, RuntimeError) as e:
             return jsonify({'error': str(e).strip("'\"")}), 400
         return jsonify({'queued': n}), 202
@@ -312,12 +316,13 @@ def create_app(on_status: Optional[Callable[[Dict[str, Any]], int]] = None,
     @app.route('/api/dispatch/live', methods=['POST'])
     @require_token
     def api_live_start():
-        """{"talkgroups": [1001], "sound": optional lead tone} -> {"session": ...}"""
+        """{"talkgroups": [1001], "sound": optional lead tone, "pagers": optional
+        two-tone pagers in its place} -> {"session": ...}"""
         if svc.console is None:
             return jsonify({'error': 'dispatch console not configured'}), 503
         b = body()
         try:
-            session = svc.console.live_start(b.get('talkgroups'), b.get('sound') or None)
+            session = svc.console.live_start(b.get('talkgroups'), b.get('sound') or None, b.get('pagers') or None)
         except (KeyError, ValueError, LiveError) as e:
             return live_error(e)
         return jsonify(session.status())
@@ -342,5 +347,52 @@ def create_app(on_status: Optional[Callable[[Dict[str, Any]], int]] = None,
             return live_error(e)
         session.stop()
         return jsonify(session.status())
+
+    # -- settings page: two-tone signalling and the automatic paging rules ----------
+
+    @app.route('/settings')
+    def settings_page():
+        return render_template('settings.html')
+
+    def admin_call(fn, *a):
+        if svc.admin is None:
+            return jsonify({'error': 'settings not available'}), 503
+        try:
+            return jsonify(fn(*a))
+        except ValueError as e:
+            return jsonify({'error': str(e).strip("'\"")}), 400
+
+    @app.route('/api/settings/signalling')
+    def api_settings_signalling():
+        return admin_call(lambda: svc.admin.signalling())
+
+    @app.route('/api/settings/signalling', methods=['POST'])
+    @require_token
+    def api_settings_signalling_save():
+        return admin_call(lambda: svc.admin.save_signalling(body()))
+
+    @app.route('/api/settings/signalling/reset', methods=['POST'])
+    @require_token
+    def api_settings_signalling_reset():
+        return admin_call(lambda: svc.admin.reset_signalling())
+
+    @app.route('/api/settings/routing')
+    def api_settings_routing():
+        return admin_call(lambda: svc.admin.routing())
+
+    @app.route('/api/settings/routing', methods=['POST'])
+    @require_token
+    def api_settings_routing_save():
+        return admin_call(lambda: svc.admin.save_routing(body()))
+
+    @app.route('/api/settings/routing/reset', methods=['POST'])
+    @require_token
+    def api_settings_routing_reset():
+        return admin_call(lambda: svc.admin.reset_routing())
+
+    @app.route('/api/settings/routing/preview', methods=['POST'])
+    def api_settings_routing_preview():
+        """{"event": "level_changed", "message": "..."} -> {"text": ...} from sample data"""
+        return admin_call(lambda: svc.admin.preview(body()))
 
     return app

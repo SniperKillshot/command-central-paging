@@ -210,6 +210,7 @@ function renderSelection() {
     const any = selected.size > 0;
     document.querySelectorAll('.tone-btn').forEach(b => { b.disabled = !any; });
     $('speak').disabled = !any;
+    renderSignallingState();
     if (!talk.held && !talk.session) setPttIdle();
 }
 
@@ -300,6 +301,7 @@ async function refresh() {
         clockOffset = Date.parse(state.now) - Date.now();
         renderHeader();
         renderTones();
+        renderSignalling();
         renderTiles();
         renderSelection();
         renderActivity();
@@ -313,6 +315,151 @@ async function refresh() {
 function tick() {
     $('clock').textContent = new Date().toLocaleTimeString([], { hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' });
     if (state) renderTiles();   // keeps RX timers and "hearing" moving between polls
+}
+
+// ---------------------------------------------------------------------------
+//  Signalling: QCII (two-tone) pagers, picked from a multi-select dropdown.
+//  Chosen targets go out stacked in one call - on their own (Send tones), or
+//  first, in place of the alert tone, before a spoken message or live talk.
+//  The choice is remembered per browser.
+// ---------------------------------------------------------------------------
+
+const sig = {
+    mode: store('ccpSignalling') || '',
+    targets: new Set(store('ccpQciiTargets') || []),
+    key: '',
+};
+
+function pagers() { return (state && state.pagers) || []; }
+
+function qciiActive() { return sig.mode === 'qcii' && sig.targets.size > 0; }
+
+function targetNames() {
+    return pagers().filter(p => sig.targets.has(p.id)).map(p => p.name);
+}
+
+// What goes ahead of a page or a live call: the QCII targets, or the alert tone
+function leadFields() {
+    return qciiActive() ? { pagers: [...sig.targets] } : { sound: $('lead-tone').value };
+}
+
+function saveSignalling() {
+    store('ccpSignalling', sig.mode);
+    store('ccpQciiTargets', [...sig.targets]);
+}
+
+function optionButton(text, onClick) {
+    const b = document.createElement('button');
+    b.className = 'mini-btn';
+    b.textContent = text;
+    b.addEventListener('click', onClick);
+    return b;
+}
+
+function renderSignalling() {
+    const list = pagers();
+    const key = list.map(p => `${p.id}=${p.name}=${p.tones}`).join('|');
+    if (key !== sig.key) {
+        sig.key = key;
+        const ids = new Set(list.map(p => p.id));
+        for (const id of [...sig.targets]) if (!ids.has(id)) sig.targets.delete(id);   // removed from config
+        const box = $('qcii-list');
+        if (!list.length) {
+            const empty = document.createElement('p');
+            empty.className = 'multi-empty';
+            empty.textContent = 'No two-tone pagers set up (two_tone.pagers in config.yaml)';
+            box.replaceChildren(empty);
+        } else {
+            const opts = list.map(p => {
+                const row = document.createElement('label');
+                row.className = 'multi-opt';
+                const cb = document.createElement('input');
+                cb.type = 'checkbox';
+                cb.value = p.id;
+                cb.checked = sig.targets.has(p.id);
+                cb.addEventListener('change', () => {
+                    if (cb.checked) sig.targets.add(p.id); else sig.targets.delete(p.id);
+                    saveSignalling();
+                    renderSignallingState();
+                });
+                const name = document.createElement('span');
+                name.className = 'opt-name';
+                name.textContent = p.name;
+                const tones = document.createElement('span');
+                tones.className = 'opt-tones';
+                tones.textContent = p.tones;
+                row.append(cb, name, tones);
+                return row;
+            });
+            const foot = document.createElement('div');
+            foot.className = 'multi-foot';
+            foot.append(optionButton('All', () => setTargets(list.map(p => p.id))),
+                        optionButton('None', () => setTargets([])),
+                        optionButton('Done', () => openTargets(false)));
+            box.replaceChildren(...opts, foot);
+        }
+    }
+    renderSignallingState();
+}
+
+function setTargets(ids) {
+    sig.targets = new Set(ids);
+    $('qcii-list').querySelectorAll('input[type=checkbox]').forEach(cb => { cb.checked = sig.targets.has(cb.value); });
+    saveSignalling();
+    renderSignallingState();
+}
+
+function renderSignallingState() {
+    $('signalling').value = sig.mode;
+    $('qcii-box').classList.toggle('hidden', sig.mode !== 'qcii');
+    const names = targetNames();
+    const btn = $('qcii-toggle');
+    $('qcii-toggle-text').textContent = !names.length ? 'Choose targets'
+        : names.length <= 2 ? names.join(', ') : `${names[0]} + ${names.length - 1} more`;
+    btn.title = names.join(', ');
+    btn.classList.toggle('chosen', names.length > 0);
+    $('qcii-send').disabled = !selected.size || !names.length;
+    $('qcii-send').textContent = names.length > 1 ? `Send ${names.length} pages` : 'Send tones';
+    const lead = $('lead-tone');
+    lead.disabled = qciiActive();
+    lead.title = qciiActive() ? 'The QCII tones go first instead' : '';
+}
+
+function openTargets(open) {
+    $('qcii-list').classList.toggle('hidden', !open);
+    $('qcii-toggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+async function sendQcii() {
+    if (!selected.size || !sig.targets.size) return;
+    const names = targetNames().join(', ');
+    try {
+        const r = await apiSend('/api/dispatch/page',
+            JSON.stringify({ talkgroups: [...selected], pagers: [...sig.targets] }), 'application/json');
+        setStatus(`QCII ${names} queued to ${selectedNames()} (${r.queued})`, 'ok');
+        openTargets(false);
+        refresh();
+    } catch (e) { setStatus(e.message, 'error'); }
+}
+
+function setupSignalling() {
+    $('signalling').addEventListener('change', e => {
+        sig.mode = e.target.value;
+        if (sig.mode !== 'qcii') openTargets(false);
+        else if (!sig.targets.size) openTargets(true);       // straight to picking targets
+        saveSignalling();
+        renderSignallingState();
+    });
+    $('qcii-toggle').addEventListener('click', () => openTargets($('qcii-list').classList.contains('hidden')));
+    $('qcii-send').addEventListener('click', sendQcii);
+    // close the list with Esc or a tap anywhere else
+    $('qcii-list').addEventListener('keydown', e => {
+        if (e.key === 'Escape') { e.stopPropagation(); openTargets(false); $('qcii-toggle').focus(); }
+    });
+    document.addEventListener('pointerdown', e => {
+        if (!e.target.closest('.multi')) openTargets(false);
+    });
+    renderSignallingState();
 }
 
 // ---------------------------------------------------------------------------
@@ -346,8 +493,9 @@ async function sendMessage() {
     if (!text) { setStatus('Type a message to send', 'error'); $('message').focus(); return; }
     try {
         await apiSend('/api/dispatch/page',
-            JSON.stringify({ talkgroups: [...selected], message: text, sound: $('lead-tone').value }), 'application/json');
-        setStatus(`Message queued to ${selectedNames()}`, 'ok');
+            JSON.stringify({ talkgroups: [...selected], message: text, ...leadFields() }), 'application/json');
+        const what = qciiActive() ? `QCII ${targetNames().join(', ')} and message` : 'Message';
+        setStatus(`${what} queued to ${selectedNames()}`, 'ok');
         $('message').value = '';
         refresh();
     } catch (e) { setStatus(e.message, 'error'); }
@@ -693,7 +841,7 @@ async function pttDown() {
     talk.timer = setInterval(() => { showTalkState(); pump(); }, SEND_EVERY_MS);
     try {
         const s = await apiSend('/api/dispatch/live',
-            JSON.stringify({ talkgroups: talk.tgs, sound: $('lead-tone').value }), 'application/json');
+            JSON.stringify({ talkgroups: talk.tgs, ...leadFields() }), 'application/json');
         talk.session = s.session;
         talk.serverState = s.state;
         refresh();
@@ -1100,6 +1248,7 @@ document.addEventListener('DOMContentLoaded', () => {
         document.addEventListener('pointerdown', resume, true);
         document.addEventListener('keydown', resume, true);
     }
+    setupSignalling();
     setupPtt();
     setupKeys();
     setupControlsToggle();

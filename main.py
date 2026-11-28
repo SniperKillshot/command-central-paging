@@ -7,6 +7,7 @@ import sys
 import threading
 
 from src import tls
+from src.admin import Admin
 from src.analog.radio import LocalRadio
 from src.audio.tones import SoundLibrary
 from src.audio.tts import TTS
@@ -54,16 +55,19 @@ def main():
 
     tts_settings = config.get('tts', default={}) or {}
     tts = TTS(tts_settings)
+    data_dir = config.get('data_dir', default='data')
+    settings = SettingsStore(os.path.join(data_dir, 'settings.json'),
+                             {'tts': tts_settings.get('default') or {}})
+    routing = config.get('alert_routing', default={}) or {}
+    # two-tone pagers and routing rules: the settings page's, once saved there
+    admin = Admin(settings, config.get('two_tone', default={}) or {}, routing.get('rules', []))
     try:
-        two_tone = TwoTone(config.get('two_tone', default={}) or {})
+        two_tone = TwoTone(admin.two_tone_settings())
     except TwoToneError as e:
         logger.error(f'two_tone: {e} - two-tone pagers disabled')
         two_tone = TwoTone()
     logger.info(f'Two-tone pagers: {len(two_tone.pagers)}')
     sounds = SoundLibrary(config.get('sounds_dir', default='sounds'), two_tone)
-    data_dir = config.get('data_dir', default='data')
-    settings = SettingsStore(os.path.join(data_dir, 'settings.json'),
-                             {'tts': tts_settings.get('default') or {}})
 
     dvm_peer = None
     dvm_settings = config.get('dvm', default={}) or {}
@@ -90,7 +94,6 @@ def main():
     pager = P25Pager(config.get('p25', default={}) or {}, tts, sounds,
                      voice_settings=lambda: settings.get('tts'), peer=dvm_peer, keys=keys)
 
-    routing = config.get('alert_routing', default={}) or {}
     detector = EventDetector(fire_on_startup=bool(routing.get('page_existing_on_startup', False)))
     # p25 is always loaded: the dispatch console can page any talkgroup
     radios = {}
@@ -104,7 +107,7 @@ def main():
         logger.info(f"Radio '{r.id}': {r.problem() or 'audio ' + str(r.settings['device'])}")
     backends = create_backends(config, always=('p25',), dvm_peer=dvm_peer, p25_pager=pager if dvm_peer else None,
                                renderer=pager, radios=radios)
-    dispatcher = Dispatcher(routing.get('rules', []), destinations, backends, sound_exists=sounds.exists)
+    dispatcher = Dispatcher(admin.rules(), destinations, backends, sound_exists=sounds.exists)
     rx_audio = live = None
     if dvm_peer:
         rx_audio = RxAudio(keys)
@@ -113,6 +116,7 @@ def main():
         if two_tone.pagers:
             threading.Thread(target=pager.prepare_sounds, args=(list(two_tone.pagers), live),
                              name='two-tone-prepare', daemon=True).start()
+    admin.sounds, admin.dispatcher, admin.pager, admin.live = sounds, dispatcher, pager, live
     console = DispatchConsole(config.get('dispatch', default={}) or {}, destinations, dispatcher, sounds, live,
                               store=settings, names=fne_directory, keys=keys,
                               radio_aliases=dvm_peer.alias if dvm_peer else None)
@@ -140,7 +144,7 @@ def main():
 
     services = Services(dispatcher=dispatcher, destinations=destinations, tts=tts,
                         sounds=sounds, settings=settings, pager=pager, console=console,
-                        rx_audio=rx_audio, override=override)
+                        rx_audio=rx_audio, override=override, admin=admin)
     host = config.get('web', 'host', default='0.0.0.0')
     port = config.get('web', 'port', default=5000)
     # HTTPS alongside, so another PC's browser can use its microphone

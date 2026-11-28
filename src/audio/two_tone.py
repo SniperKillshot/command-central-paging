@@ -46,6 +46,7 @@ DEFAULTS = {'tone_a_ms': 1000, 'tone_b_ms': 3000, 'long_tone_ms': 8000, 'stack_g
 
 _ID = re.compile(r'^[A-Za-z0-9_\-]+$')
 ADHOC_PREFIX = 'two_tone:'   # sound name for a page not in config: two_tone:349/746.8, two_tone:111/125
+STACK_SEP = '+'              # or configured pagers stacked on the fly: two_tone:station_1+station_2
 
 
 class TwoToneError(ValueError):
@@ -134,7 +135,11 @@ class TwoTone:
         if name in self._resolved:
             return self._resolved[name]
         if name.startswith(ADHOC_PREFIX):
-            parts = [x for x in name[len(ADHOC_PREFIX):].split('/') if x.strip()]
+            rest = name[len(ADHOC_PREFIX):]
+            ids = rest.split(STACK_SEP)
+            if rest in self.pagers or (len(ids) > 1 and all(i in self.pagers for i in ids)):
+                return [pair for i in ids for pair in self._resolved[i]]       # pagers stacked on the fly
+            parts = [x for x in rest.split('/') if x.strip()]
             if len(parts) not in (1, 2):
                 raise TwoToneError(f"'{name}': give one or two tones, e.g. {ADHOC_PREFIX}349/746.8")
             return [tuple(parse_tone(x) for x in parts)]
@@ -145,8 +150,34 @@ class TwoTone:
         for pid, p in self.pagers.items():
             seq = self._resolved[pid]
             tones = ', '.join(' / '.join(f'{f:g}' for f in pair) for pair in seq)
-            out.append({'id': pid, 'label': f"{p.get('name') or pid} ({tones} Hz)", 'source': 'two-tone'})
+            name = str(p.get('name') or pid)
+            out.append({'id': pid, 'label': f'{name} ({tones} Hz)', 'name': name, 'tones': f'{tones} Hz',
+                        'source': 'two-tone'})
         return out
+
+    def describe(self, name: str) -> Optional[str]:
+        """A readable name for a two-tone sound ("Patchy + All call",
+        "349 / 746.8 Hz"), or None if it isn't one."""
+        if name in self.pagers:
+            return str(self.pagers[name].get('name') or name)
+        if not name.startswith(ADHOC_PREFIX) or not self.exists(name):
+            return None
+        ids = name[len(ADHOC_PREFIX):].split(STACK_SEP)
+        if all(i in self.pagers for i in ids):
+            return ' + '.join(str(self.pagers[i].get('name') or i) for i in ids)
+        return ', '.join(' / '.join(f'{f:g}' for f in pair) for pair in self.sequence(name)) + ' Hz'
+
+    def stack_name(self, ids) -> str:
+        """The sound name for these pagers sent together in one call: in
+        config order (so the same choice always encodes, and caches, the
+        same), each once. Raises TwoToneError for an unknown pager."""
+        if not isinstance(ids, (list, tuple)) or not ids:
+            raise TwoToneError('choose at least one two-tone pager')
+        unknown = [str(i) for i in ids if i not in self.pagers]
+        if unknown:
+            raise TwoToneError(f"unknown two-tone pager(s): {', '.join(unknown)}")
+        chosen = [pid for pid in self.pagers if pid in set(ids)]
+        return chosen[0] if len(chosen) == 1 else ADHOC_PREFIX + STACK_SEP.join(chosen)
 
     def render(self, name: str) -> Tuple[np.ndarray, np.ndarray]:
         """(8 kHz float audio, tone track) for a pager or ad hoc two_tone: name."""

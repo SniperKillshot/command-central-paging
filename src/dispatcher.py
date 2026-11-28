@@ -81,35 +81,53 @@ class Dispatcher:
         self._job_ids = itertools.count(1)
         self._jobs_lock = threading.Lock()
 
+    def check_rule(self, rule: Dict[str, Any], i: int = 0) -> Dict[str, Any]:
+        """The rule, normalised ('name', 'events' as a list). Raises
+        ValueError saying what is wrong with it."""
+        if not isinstance(rule, dict):
+            raise ValueError(f'rule {i + 1}: not a rule')
+        name = rule.get('name') or f'rule {i + 1}'
+        # 'events' is the documented key. YAML 1.1 parses a bare `on:` key
+        # as boolean True, so accept that (and a literal 'on') too.
+        on = rule.get('events', rule.get('on', rule.get(True, [])))
+        on = on if isinstance(on, list) else [on]
+        bad = [t for t in on if t not in EVENT_TYPES]
+        if not on or bad:
+            raise ValueError(f"'{name}': bad events {bad or on} (valid: {', '.join(EVENT_TYPES)})")
+        dests = rule.get('destinations', [])
+        if not isinstance(dests, list) or not dests:
+            raise ValueError(f"'{name}': no destinations")
+        missing = [d for d in dests if d not in self.destinations]
+        if missing:
+            raise ValueError(f"'{name}': unknown destination(s) {', '.join(map(str, missing))}")
+        if rule.get('match') is not None and not isinstance(rule.get('match'), dict):
+            raise ValueError(f"'{name}': match must be a set of conditions")
+        sound = rule.get('sound')
+        if sound and self.sound_exists and not self.sound_exists(sound):
+            raise ValueError(f"'{name}': unknown sound '{sound}'")
+        if rule.get('message') == '' and not sound:
+            raise ValueError(f"'{name}': empty message and no sound")
+        out = {k: v for k, v in rule.items() if k not in ('on', True)}
+        return {**out, 'name': name, 'events': on}
+
     def _validate(self, rules):
         valid = []
         for i, rule in enumerate(rules):
-            name = rule.get('name', f'rule {i + 1}')
-            # 'events' is the documented key. YAML 1.1 parses a bare `on:` key
-            # as boolean True, so accept that (and a literal 'on') too.
-            on = rule.get('events', rule.get('on', rule.get(True, [])))
-            on = on if isinstance(on, list) else [on]
-            bad = [t for t in on if t not in EVENT_TYPES]
-            missing = [d for d in rule.get('destinations', []) if d not in self.destinations]
-            if not on or bad:
-                logger.error(f"Routing rule '{name}' skipped: bad 'events' {bad or on} (valid: {', '.join(EVENT_TYPES)})")
-                continue
-            if missing:
-                logger.error(f"Routing rule '{name}' skipped: unknown destination(s) {missing}")
-                continue
-            sound = rule.get('sound')
-            if sound and self.sound_exists and not self.sound_exists(sound):
-                logger.error(f"Routing rule '{name}' skipped: unknown sound '{sound}'")
-                continue
-            if rule.get('message') == '' and not sound:
-                logger.error(f"Routing rule '{name}' skipped: empty message and no sound")
+            try:
+                rule = self.check_rule(rule, i)
+            except ValueError as e:
+                logger.error(f'Routing rule skipped: {e}')
                 continue
             if rule.get('enabled', True) is False:
-                logger.info(f"Routing rule '{name}' is disabled")
+                logger.info(f"Routing rule '{rule['name']}' is disabled")
                 continue
-            valid.append({**rule, 'name': name, 'events': on})
+            valid.append(rule)
         logger.info(f"Loaded {len(valid)} routing rule(s)")
         return valid
+
+    def set_rules(self, rules: List[Dict[str, Any]]) -> None:
+        """Replace the routing rules while running (the settings page)."""
+        self.rules = self._validate(rules or [])
 
     def plan(self, event: AlertEvent) -> List[Dict[str, Any]]:
         """Work out which pages an event produces, without sending anything."""

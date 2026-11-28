@@ -80,12 +80,41 @@ class DispatchConsole:
             return call
         return {**call, 'src_alias': self.alias(call.get('src_id'))}
 
+    def _alert_sounds(self) -> List[Dict[str, str]]:
+        """Sounds for the alert tone buttons: everything but two-tone pagers,
+        which have their own Signalling control (pagers())."""
+        return [x for x in self.sounds.list() if x.get('source') != 'two-tone'] if self.sounds else []
+
+    def pagers(self) -> List[Dict[str, str]]:
+        """Two-tone (Quik-Call II) pagers for the Signalling targets list."""
+        two = getattr(self.sounds, 'two_tone', None)
+        return [{k: p[k] for k in ('id', 'name', 'tones')} for p in two.list()] if two else []
+
+    def signalling(self, sound: Optional[str], pagers) -> Optional[str]:
+        """The sound to send first: the chosen two-tone pagers, stacked in one
+        call, if any (in place of an alert tone), else the alert tone."""
+        if not pagers:
+            return sound
+        two = getattr(self.sounds, 'two_tone', None)
+        if two is None:
+            raise ValueError('two-tone paging is not available')
+        if isinstance(pagers, str):
+            pagers = [p for p in pagers.split(',') if p.strip()]
+        return two.stack_name(list(pagers))
+
+    def sound_label(self, sound: str) -> str:
+        """How a sent sound reads in the activity list: two-tone pages by
+        their pagers' names."""
+        two = getattr(self.sounds, 'two_tone', None)
+        named = two.describe(sound) if two else None
+        return f'QCII {named}' if named else sound
+
     def tones(self) -> List[Dict[str, str]]:
         """Alert sound buttons: dispatch.tones in that order. An empty list in
         config.yaml means every sound; one saved from the browser means none."""
         if self.sounds is None:
             return []
-        available = {s['id']: s for s in self.sounds.list()}
+        available = {s['id']: s for s in self._alert_sounds()}
         s = self.settings
         wanted = s.get('tones') or ([] if s.get('tones_explicit') else list(available))
         return [{'id': i, 'label': available[i]['label']} for i in wanted if i in available]
@@ -104,7 +133,7 @@ class DispatchConsole:
                             'color': t['color']} for t in tiles],
             'show_fne_talkgroups': bool(s.get('show_fne_talkgroups', True)),
             'tones': [t['id'] for t in self.tones()],
-            'available_tones': self.sounds.list() if self.sounds else [],
+            'available_tones': self._alert_sounds(),
             'colors': list(COLORS),
             'fne_talkgroups': [{'id': t['tgid'], 'name': self.fne_name(t['tgid']) or ''}
                                for t in dvm.get('active_talkgroups') or [] if t['tgid'] not in listed],
@@ -134,7 +163,7 @@ class DispatchConsole:
             name = ' '.join(str(row.get('name') or '').split())[:MAX_NAME]     # '' = use the default
             color = row.get('color') if row.get('color') in COLORS else None
             tiles.append({'id': tg, 'name': name, 'color': color})
-        available = [x['id'] for x in (self.sounds.list() if self.sounds else [])]
+        available = [x['id'] for x in self._alert_sounds()]
         tones = data.get('tones', [])
         if not isinstance(tones, list) or any(t not in available for t in tones):
             raise ValueError('unknown alert sound in tones')
@@ -247,6 +276,7 @@ class DispatchConsole:
             'now': datetime.now().isoformat(timespec='milliseconds'),
             'talkgroups': tiles,
             'tones': self.tones(),
+            'pagers': self.pagers(),
             'live': live,
             'live_available': self.live is not None,
             'fne': {k: dvm.get(k) for k in ('enabled', 'connected', 'state', 'last_error', 'master', 'rtt_ms')},
@@ -274,7 +304,7 @@ class DispatchConsole:
         for d in dispatches[:20]:
             items.append({'kind': 'tx', 'time': d.get('timestamp'), 'tgid': _tgid(d.get('talkgroup')),
                           'name': d.get('destination'), 'ok': d.get('success'),
-                          'text': (f"[{d['sound']}] " if d.get('sound') else '') + (d.get('message') or ''),
+                          'text': (f"[{self.sound_label(d['sound'])}] " if d.get('sound') else '') + (d.get('message') or ''),
                           'detail': d.get('detail')})
         items.sort(key=lambda i: i.get('time') or '', reverse=True)
         return items[:30]
@@ -294,29 +324,33 @@ class DispatchConsole:
             out.append(self._destination(tg, tile['name'], tile.get('destination')))
         return out
 
-    def live_start(self, talkgroups, sound: Optional[str] = None):
+    def live_start(self, talkgroups, sound: Optional[str] = None, pagers=None):
         """Start a live call to these talkgroups; returns the LiveSession."""
         from src.p25.live import LiveError
         if self.live is None:
             raise LiveError('live talk needs the DVM FNE connection (dvm.enabled)')
+        sound = self.signalling(sound, pagers)
         targets = [{'tgid': _tgid(d['talkgroup']), 'name': d.get('name', d['id'])}
                    for d in self._targets(talkgroups)]
         return self.live.start(targets, sound)
 
-    def page(self, talkgroups, message: str = '', sound: Optional[str] = None) -> int:
-        """Queue a page (alert sound and/or spoken message) to each talkgroup."""
+    def page(self, talkgroups, message: str = '', sound: Optional[str] = None, pagers=None) -> int:
+        """Queue a page (alert sound or two-tone pagers, and/or a spoken
+        message) to each talkgroup."""
         if self.dispatcher is None:
             raise RuntimeError('paging not configured')
+        sound = self.signalling(sound, pagers)
         targets = self._targets(talkgroups)
         for dest in targets:
             self.dispatcher.manual_to(dest, message, sound, source='Dispatch console')
         return len(targets)
 
-    def talk(self, talkgroups, pcm16: bytes, rate: int, sound: Optional[str] = None) -> int:
+    def talk(self, talkgroups, pcm16: bytes, rate: int, sound: Optional[str] = None, pagers=None) -> int:
         """Queue recorded speech (little-endian 16-bit mono at `rate`) to each
-        talkgroup, optionally after an alert sound."""
+        talkgroup, optionally after an alert sound or two-tone pagers."""
         if self.dispatcher is None:
             raise RuntimeError('paging not configured')
+        sound = self.signalling(sound, pagers)
         if not 8000 <= rate <= 192000:
             raise ValueError(f'unsupported sample rate {rate}')
         x = np.frombuffer(pcm16[:len(pcm16) // 2 * 2], dtype='<i2').astype(np.float64) / 32768

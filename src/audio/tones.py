@@ -2,31 +2,52 @@
 
 Everything is produced at 8 kHz mono float in [-1, 1]. Built-in sounds also
 return a tone track - the frequencies being generated at each sample - so
-the pure Python P25 encoder can code them cleanly (see
-PyIMBEEncoder._apply_tone_hint). The blip25 encoder needs neither: its tone
-detector finds them in the audio (src/p25/native/blip25/src/lib.rs).
+the P25 encoder can code them exactly (PyIMBEEncoder._apply_tone_hint, used
+for tones even when blip25 codes the speech: src/p25/voice.py
+known_tone_prefix). WAV files have no track and go through blip25's tone
+detector like speech.
 """
 import logging
 import os
 import re
+import threading
+from contextlib import contextmanager
 from typing import Dict, List, Optional
 
 import numpy as np
 
 from src.audio.dsp import RATE, normalize, read_wav, resample
+from src.audio.two_tone import TwoTone
 
 logger = logging.getLogger(__name__)
 
 LEVEL = 0.5   # generation level; render_with_tones sets the final level (dsp.PAGE_LEVEL_DB)
 
 
+_exact = threading.local()
+
+
+@contextmanager
+def exact_tones():
+    """Generate tones at their exact frequencies, not snapped for IMBE: for
+    paths with no vocoder (analog)."""
+    before = getattr(_exact, 'on', False)
+    _exact.on = True
+    try:
+        yield
+    finally:
+        _exact.on = before
+
+
 def _snap(*freqs):
-    """For the pure Python encoder, shift tones (by < 0.4%) onto frequencies
-    it reproduces exactly; tones played together are snapped together. The
-    blip25 encoder gets the tones as written."""
-    from src.p25.imbe import IMBEEncoder, codec_tone_frequencies
-    if not getattr(IMBEEncoder, 'tone_hints', False):
+    """Shift tones (by < 0.5%) onto frequencies IMBE reproduces exactly; tones
+    played together are snapped together. Generated tones are coded from
+    their tone track (src/p25/voice.py known_tone_prefix), so analysis and
+    synthesis then agree and the tone's level holds steady. Inside
+    exact_tones() they are left as written."""
+    if getattr(_exact, 'on', False):
         return tuple(float(f) for f in freqs)
+    from src.p25.imbe import codec_tone_frequencies
     return codec_tone_frequencies(freqs)
 
 
@@ -134,11 +155,13 @@ _SAFE = re.compile(r'^[A-Za-z0-9_\-]+$')
 
 
 class SoundLibrary:
-    """Built-in tones plus custom WAVs dropped into `sounds_dir`. A custom file
-    named like a built-in (e.g. alert_tone.wav) replaces it."""
+    """Built-in tones plus custom WAVs dropped into `sounds_dir`, plus the
+    two-tone pagers (src/audio/two_tone.py). A custom file named like a
+    built-in (e.g. alert_tone.wav) replaces it."""
 
-    def __init__(self, sounds_dir: str = 'sounds'):
+    def __init__(self, sounds_dir: str = 'sounds', two_tone: Optional[TwoTone] = None):
         self.sounds_dir = sounds_dir
+        self.two_tone = two_tone or TwoTone()
 
     def _custom_files(self) -> Dict[str, str]:
         found = {}
@@ -153,10 +176,10 @@ class SoundLibrary:
         custom = self._custom_files()
         out = [{'id': k, 'label': v['label'], 'source': 'built-in'} for k, v in BUILTIN.items() if k not in custom]
         out += [{'id': k, 'label': k.replace('_', ' ').capitalize(), 'source': 'file'} for k in custom]
-        return out
+        return out + self.two_tone.list()
 
     def exists(self, name: str) -> bool:
-        return name in BUILTIN or name in self._custom_files()
+        return name in BUILTIN or name in self._custom_files() or self.two_tone.exists(name)
 
     def render(self, name: str) -> np.ndarray:
         """8 kHz float audio for a sound name."""
@@ -173,5 +196,8 @@ class SoundLibrary:
             return normalize(x), np.full((x.size, 2), np.nan)
         if name in BUILTIN:
             x, track = BUILTIN[name]['make']()
+            return normalize(x), track
+        if self.two_tone.exists(name):
+            x, track = self.two_tone.render(name)
             return normalize(x), track
         raise KeyError(f"unknown sound '{name}'")

@@ -289,18 +289,20 @@ class LiveTalk:
         return dsp.to_pcm16(np.concatenate([audio, gap])), track
 
     def _lead(self, sound: Optional[str]):
-        """(encoded frames, audio) for the alert sound before the speech. The
-        compiled encoder codes it in the session, continuous with the speech
-        (a few ms a second of tone); the slow pure Python one can't, so its
-        frames are encoded once per sound and cached."""
+        """(encoded frames, None) for the alert sound before the speech,
+        encoded once per sound and cached. Its tones are coded by the
+        known-tone encoder (voice.known_tone_prefix); the gap after it lets
+        the session's encoder take over from silence."""
         if not sound:
             return [], None
-        if getattr(IMBEEncoder, 'native', False):
-            return [], self._lead_audio(sound)[0]
         if sound not in self._tone_cache:
             # encode_pcm pads to a whole superframe; trailing silence is fine here
             self._tone_cache[sound] = encode_pcm(*self._lead_audio(sound))
         return self._tone_cache[sound], None
+
+    def prepare(self, sound: str) -> None:
+        """Encode a sound's lead frames now rather than on first use."""
+        self._lead(sound)
 
     def start(self, targets: List[Dict], sound: Optional[str] = None) -> LiveSession:
         """targets: [{'tgid', 'name'}]. Raises LiveError if it can't start."""

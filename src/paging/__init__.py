@@ -1,4 +1,5 @@
 """Pluggable paging backends. Each destination in config names a backend."""
+from src.paging.analog import DvmAnalogBackend, RadioBackend
 from src.paging.base import PageResult, PagingBackend
 from src.paging.mock import MockBackend
 from src.paging.p25 import P25Backend
@@ -6,6 +7,8 @@ from src.paging.p25 import P25Backend
 BACKENDS = {
     'mock': MockBackend,
     'p25': P25Backend,
+    'dvm_analog': DvmAnalogBackend,
+    'radio': RadioBackend,
 }
 
 

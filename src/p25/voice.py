@@ -6,9 +6,11 @@ starts only once the encoder is far enough ahead that it can't run dry -
 on a fast host that is almost immediately, on a slow one it is a short
 pre-buffer delay instead of a stuttering call.
 """
+import hashlib
 import logging
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
@@ -17,7 +19,7 @@ import numpy as np
 from src.dvm import protocol as dvm
 from src.p25 import frames as F
 from src.p25.crypto import ALGO_NAMES, CallEncryptor, build_ldu
-from src.p25.imbe import FRAME, IMBEEncoder, VocoderError, silence_frame
+from src.p25.imbe import FRAME, IMBEEncoder, PyIMBEEncoder, VocoderError, silence_frame
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +66,40 @@ def pcm_to_frames(pcm: np.ndarray, tones: Optional[np.ndarray] = None) -> List[T
              None if track is None else track[i * FRAME:(i + 1) * FRAME]) for i in range(n)]
 
 
+KNOWN_TONE_TAIL = 2         # frames after the last tone still from the known-tone encoder (its look-ahead)
+_KNOWN_TONE_CACHE: "OrderedDict[bytes, List[bytes]]" = OrderedDict()
+_KNOWN_TONE_CACHE_SIZE = 64
+
+
+def known_tone_prefix(pcm_frames) -> int:
+    """How many frames, from the start, to code with the known-tone encoder:
+    through just after the last one carrying a generated tone (0 = none).
+
+    The blip25 encoder's tone detector rounds tones to a 31.25 Hz raster -
+    up to 4.5% off below 500 Hz, and neighbouring Quik-Call II tones (1555.2
+    and 1598.0 Hz) come out the same - so tones we generated, whose
+    frequencies the tone track gives, are coded by PyIMBEEncoder's known-tone
+    path instead: each tone exactly on a harmonic, decoded within about 0.6%. Tones
+    come before any speech (lead-in, sound, gap, speech), so the switch back
+    to blip25 falls in the silent gap. Without blip25 there is nothing to do:
+    PyIMBEEncoder already codes everything."""
+    if not getattr(IMBEEncoder, 'native', False):
+        return 0
+    last = -1
+    for i, (_, tones) in enumerate(pcm_frames):
+        if tones is not None and np.isfinite(tones).any():
+            last = i
+    return 0 if last < 0 else min(len(pcm_frames), last + 1 + KNOWN_TONE_TAIL)
+
+
+def _cache_key(pcm_frames, n) -> bytes:
+    h = hashlib.sha1()
+    for samples, tones in pcm_frames[:n]:
+        h.update(np.asarray(samples, dtype=np.int16).tobytes())
+        h.update(b'-' if tones is None else np.nan_to_num(np.asarray(tones), nan=-1.0).tobytes())
+    return h.digest()
+
+
 class _EncoderThread(threading.Thread):
     def __init__(self, pcm_frames):
         super().__init__(name='imbe-encoder', daemon=True)
@@ -76,15 +112,34 @@ class _EncoderThread(threading.Thread):
 
     def run(self):
         enc = IMBEEncoder()
-        for samples, tones in self.pcm_frames:
+        prefix = known_tone_prefix(self.pcm_frames)
+        key = _cache_key(self.pcm_frames, prefix) if prefix else b''
+        cached = _KNOWN_TONE_CACHE.get(key) if prefix else None
+        known = PyIMBEEncoder() if prefix and cached is None else None
+        known_out: List[bytes] = []
+        for i, (samples, tones) in enumerate(self.pcm_frames):
             if self.stop_flag:
                 break
             try:
-                frame = enc.encode(samples, tones)
+                frame = enc.encode(samples, tones)     # in the tone prefix too, so its state is warm for the speech
             except VocoderError:
                 self.errors += 1
                 enc = IMBEEncoder()          # the C code would abort; restart cleanly
                 frame = silence_frame()
+            if i < prefix:
+                if cached is not None:
+                    frame = cached[i]
+                else:
+                    try:
+                        frame = known.encode(samples, tones)
+                    except VocoderError:
+                        self.errors += 1
+                        known = PyIMBEEncoder()
+                    known_out.append(frame)
+                    if len(known_out) == prefix:
+                        _KNOWN_TONE_CACHE[key] = known_out
+                        while len(_KNOWN_TONE_CACHE) > _KNOWN_TONE_CACHE_SIZE:
+                            _KNOWN_TONE_CACHE.popitem(last=False)
             with self.cond:
                 self.out.append(frame)
                 self.cond.notify_all()

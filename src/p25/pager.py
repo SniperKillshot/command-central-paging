@@ -5,6 +5,7 @@ at 8 kHz, then IMBE-encoded and sent as one call to the destination's
 talkgroup through the FNE connection.
 """
 import logging
+import time
 from typing import Dict, Optional
 
 import numpy as np
@@ -163,3 +164,20 @@ class P25Pager:
         call = VoiceCall(self.peer, self.call_params(int(talkgroup)), encryptor=self.encryptor(talkgroup),
                          max_seconds=float(self.settings.get('max_call_seconds', 120)))
         return call.transmit(dsp.to_pcm16(audio), tones)
+
+    def prepare_sounds(self, names, live=None) -> None:
+        """Encode these sounds' tones ahead of time, so the first page (or live
+        talk lead) with one doesn't wait on the known-tone encoder - slower
+        than real time on a small host. Pages with or without a message share
+        the encoded tones: everything after them is left to blip25."""
+        t0 = time.monotonic()
+        for name in names:
+            try:
+                audio, tones = self.render_with_tones('', name)
+                encode_pcm(dsp.to_pcm16(audio), tones)
+                if live is not None:
+                    live.prepare(name)
+            except Exception as e:
+                logger.warning(f"Could not prepare sound '{name}': {e}")
+        if names:
+            logger.info(f'Two-tone pages ready ({len(names)}, {time.monotonic() - t0:.0f}s)')

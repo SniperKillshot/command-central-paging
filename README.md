@@ -4,8 +4,9 @@ A touchscreen-optimized dashboard for alerts and paging control. Shows and
 controls [Forewarned](../Forewarned)'s alert state, and (from Phase 3 onward)
 pages people over the internal Cisco CME phone system via its native
 `paging-dn` feature. Pages P25 radios as a peer on a DVM FNE, speaking the
-message with a choice of text-to-speech voices; other RF paging (two-tone,
-POCSAG) fits the same pluggable backend interface.
+message with a choice of text-to-speech voices, and sets off two-tone
+(Quik-Call II) pagers; other RF paging (POCSAG) fits the same pluggable
+backend interface.
 
 Standalone Python/Flask service - not a Home Assistant addon.
 
@@ -22,10 +23,13 @@ Currently implemented:
   voice calls, with a selectable voice, on rules or on command (see below)
 - **Dispatch console** with talkgroup tiles, listening and live talk (see below)
 - **Manual override** of Forewarned's alert level through Home Assistant (see below)
+- **Two-tone paging** (Motorola Quik-Call II) over P25 (see below)
+- **Analog paging** to an FM radio: an analog talkgroup on the FNE (for a
+  dvmbridge), or a radio wired to this machine (see below)
 
 Not yet implemented (see the project plan for phasing):
 - Phase 3: Cisco CME SIP paging
-- Phase 4: further RF backends (two-tone, POCSAG)
+- Phase 4: further RF backends (POCSAG)
 
 ## Manual override
 
@@ -181,6 +185,69 @@ becomes a sound named after the file. A
 routing rule can play one before its message (`sound: hi_lo`), or be
 sound-only (`message: ""`).
 
+### Two-tone paging (Quik-Call II)
+
+Two-tone pagers and radios with Quik-Call II decode are set off by tone A
+for 1 s then tone B for 3 s, back to back with continuous phase (or one 8 s
+long tone for a single-tone pager), sent as a P25 call like any other page.
+Each pager listed under `two_tone:` becomes an alert sound, so it can be
+sent wherever a sound can, to P25 or analog destinations (see "Analog
+paging"): a routing rule (`sound: station_1`), the Paging panel, the
+dispatch console's tone buttons, or ahead of live talk. It can be followed
+by a spoken message (tones, a gap, then the message).
+
+```yaml
+two_tone:
+  pagers:
+    - {id: station_1, name: "Station 1", tones: ["111", "125"]}   # Quik-Call II codes
+    - {id: station_2, name: "Station 2", tones: ["4-3", "5-6"]}   # group-tone
+    - {id: tanker, name: "Tanker", tones: [433.7, 1153.4]}        # Hz
+    - {id: all_call, name: "All call", tones: ["6-1"]}            # one long tone
+    - {id: both, name: "Stations 1 and 2", stack: [station_1, station_2]}
+```
+
+Tones are Quik-Call II codes (`"111"` - groups 1-6, 10 and 11), group-tone
+(`"1-1"`, tone 0-9) or Hz. A `stack` sends several pagers' tones in one call.
+Timing (`tone_a_ms`, `tone_b_ms`, `long_tone_ms`, `stack_gap_ms`) can be
+changed for non-standard decoders. Over the API a page can also name tones
+directly: `"sound": "two_tone:111/125"`. The lead-in
+(`p25.lead_in_ms`, default 500 ms) keys the radios and repeater before tone
+A; raise it if the first part of tone A is being lost. See "The blip25
+vocoder" below for the measured accuracy, and check each pager with a real
+decoder before relying on it.
+
+### Analog paging
+
+For analog two-tone pagers and FM radios, a page can go out as plain audio
+instead of P25 - the same page (sound or two-tone tones, then the spoken
+message), but with no vocoder, so tones arrive at exactly their frequency.
+Two ways:
+
+- **`dvm_analog`**: an analog call to a talkgroup on the FNE, as dvmconsole
+  sends them (DVM's analog protocol: 20 ms frames of G.711 u-law). A
+  dvmbridge in analog mode on the same talkgroup - a sound card or UDP audio
+  into an FM radio or repeater - keys up and plays it. Settings under
+  `dvm_analog:`; the talkgroup must exist on the FNE.
+- **`radio`**: a radio wired to this machine. Audio goes out a sound card
+  (`aplay` on Linux, the `sounddevice` package elsewhere), keyed by a serial
+  port's RTS or DTR line, a CM108/CM119 USB interface's GPIO, or VOX. The
+  radio is keyed, given `ptt_lead_ms` to come up, sent the page, then
+  unkeyed - always, even if playback fails. On Linux, serial PTT needs the
+  service user in the `dialout` group.
+
+```yaml
+paging_destinations:
+  - {id: fire-analog, name: "Fire (analog)", backend: dvm_analog, talkgroup: "9001"}
+  - {id: fire-base, name: "Fire base station", backend: radio, radio: base}
+radios:
+  - id: base
+    device: "plughw:1,0"
+    ptt: {type: serial_rts, port: /dev/ttyS0}
+```
+
+Pages are levelled to -28 dBFS like everything else; set the FM deviation
+with dvmbridge's `txAudioGain`, or a radio's `gain_db` (or a destination's).
+
 ### Paging on command
 
 The dashboard's **Paging** panel sends a sound, a message, or both to any
@@ -251,6 +318,7 @@ flagged a tone, unless the stock frame codes a clean line closer to the
 input's frequency (below ~405 Hz the detector's raster is a few percent
 off). The encoder whose frame wasn't sent takes over the other's state, so
 switching causes no level jumps. Speech encodes exactly as upstream.
+That covers tones in recorded audio (WAV sounds, the operator's mic).
 Measured, single tones at -21 dBFS:
 
 | Tones | Stock encoder | Stock + tone detector |
@@ -260,14 +328,23 @@ Measured, single tones at -21 dBFS:
 
 (frequency error of the decoded line; purity is its share of the energy
 within 5 Hz). Weak spots: about 422 Hz, where the detector alternates
-between two raster lines (+2.8%, purity 0.64), and about 3.2 kHz. The
-built-in alert sounds come through within about 1 dB of their level. Two-tone
-pager formats (Quik-Call II) need accuracy of about 2-3%: check against a
-real pager before relying on it.
+between two raster lines (+2.8%, purity 0.64), and about 3.2 kHz.
 
-Live talk encodes its alert tone and the speech after it with one encoder,
-for the same reason. The pure Python encoder has its own tone handling (it
-shifts generated tones onto its pitch grid) and is not used with blip25.
+**Generated tones** (the built-in alert sounds and two-tone pages) don't
+rely on the detector: its tone frames sit on a 31.25 Hz raster, which is too
+coarse for pager tones (up to 4.5% off below 500 Hz, and neighbouring
+Quik-Call II tones such as 1555.2 and 1598.0 Hz come out the same). Their
+frequencies are known, so the frames carrying them come from the pure Python
+encoder's known-tone path instead, which puts each tone exactly on a
+harmonic of a chosen pitch; blip25 still codes everything after them (the
+switch falls in the silent gap before any message). All 80 Quik-Call II
+tones decode within 0.63%, purity 0.95-1.00, and within 2 dB of their level -
+except 1598.0 Hz (group 10, tone 3), 6.5 dB low. That path is slower than
+real time on a small host, so the encoded tones are cached, and each
+configured two-tone pager is encoded in the background at startup.
+
+Live talk sends its alert tone the same way (encoded once per sound), with
+the gap after it letting the session's encoder take over from silence.
 
 ### Encryption
 

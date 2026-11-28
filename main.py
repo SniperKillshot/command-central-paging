@@ -4,10 +4,13 @@ import logging
 import os
 import signal
 import sys
+import threading
 
 from src import tls
+from src.analog.radio import LocalRadio
 from src.audio.tones import SoundLibrary
 from src.audio.tts import TTS
+from src.audio.two_tone import TwoTone, TwoToneError
 from src.config import Config
 from src.console import DispatchConsole
 from src.dispatcher import Dispatcher
@@ -51,7 +54,13 @@ def main():
 
     tts_settings = config.get('tts', default={}) or {}
     tts = TTS(tts_settings)
-    sounds = SoundLibrary(config.get('sounds_dir', default='sounds'))
+    try:
+        two_tone = TwoTone(config.get('two_tone', default={}) or {})
+    except TwoToneError as e:
+        logger.error(f'two_tone: {e} - two-tone pagers disabled')
+        two_tone = TwoTone()
+    logger.info(f'Two-tone pagers: {len(two_tone.pagers)}')
+    sounds = SoundLibrary(config.get('sounds_dir', default='sounds'), two_tone)
     data_dir = config.get('data_dir', default='data')
     settings = SettingsStore(os.path.join(data_dir, 'settings.json'),
                              {'tts': tts_settings.get('default') or {}})
@@ -84,13 +93,26 @@ def main():
     routing = config.get('alert_routing', default={}) or {}
     detector = EventDetector(fire_on_startup=bool(routing.get('page_existing_on_startup', False)))
     # p25 is always loaded: the dispatch console can page any talkgroup
-    backends = create_backends(config, always=('p25',), dvm_peer=dvm_peer, p25_pager=pager if dvm_peer else None)
+    radios = {}
+    for r in config.get('radios', default=[]) or []:
+        if not isinstance(r, dict) or not r.get('id'):
+            logger.error(f'radios: each radio needs an id - skipped {r!r}')
+            continue
+        radios[str(r['id'])] = LocalRadio(str(r['id']), r)
+        atexit.register(radios[str(r['id'])].close)
+    for r in radios.values():
+        logger.info(f"Radio '{r.id}': {r.problem() or 'audio ' + str(r.settings['device'])}")
+    backends = create_backends(config, always=('p25',), dvm_peer=dvm_peer, p25_pager=pager if dvm_peer else None,
+                               renderer=pager, radios=radios)
     dispatcher = Dispatcher(routing.get('rules', []), destinations, backends, sound_exists=sounds.exists)
     rx_audio = live = None
     if dvm_peer:
         rx_audio = RxAudio(keys)
         dvm_peer.on_voice = rx_audio.on_p25
         live = LiveTalk(pager)
+        if two_tone.pagers:
+            threading.Thread(target=pager.prepare_sounds, args=(list(two_tone.pagers), live),
+                             name='two-tone-prepare', daemon=True).start()
     console = DispatchConsole(config.get('dispatch', default={}) or {}, destinations, dispatcher, sounds, live,
                               store=settings, names=fne_directory, keys=keys,
                               radio_aliases=dvm_peer.alias if dvm_peer else None)

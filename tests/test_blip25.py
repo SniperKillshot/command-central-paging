@@ -210,18 +210,23 @@ class ToneTests(unittest.TestCase):
     def test_every_encoder_that_transmits_detects_tones(self):
         """Every encoder in the app puts audio on the air, so each must be the
         default (tone-detecting) one: no encoder class built directly, no
-        tone_detection=False outside blip25.py."""
+        tone_detection=False outside blip25.py. The one exception is
+        voice.py's known-tone encoder, used only on frames carrying a
+        generated tone (known_tone_prefix)."""
         self.assertTrue(imbe.IMBEEncoder().tone_detection)
         built = re.compile(r'\b(\w*Encoder)\(([^)]*)\)')
         for folder, _, files in os.walk(os.path.join(ROOT, 'src')):
             for name in files:
                 if not name.endswith('.py') or name in ('blip25.py', 'imbe.py'):
                     continue
+                allowed = {('IMBEEncoder', '')}
+                if name == 'voice.py':
+                    allowed.add(('PyIMBEEncoder', ''))
                 with open(os.path.join(folder, name), encoding='utf-8') as f:
                     for cls, args in built.findall(f.read()):
                         if cls.startswith('_'):
                             continue
-                        self.assertEqual((cls, args), ('IMBEEncoder', ''), f'{name}: {cls}({args})')
+                        self.assertIn((cls, args), allowed, f'{name}: {cls}({args})')
 
     @unittest.skipIf(FORCED_PYTHON, 'Python vocoder forced')
     def test_it_is_the_default(self):

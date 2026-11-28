@@ -413,12 +413,17 @@ def _tbl_quant(val, q_tbl, size):
 _b0_cache = {}
 
 
-def _best_b0(freqs) -> Optional[int]:
+def _best_b0(freqs, snapped: bool = True) -> Optional[int]:
     """Pitch index whose harmonics land closest to every tone in freqs.
-    Among choices within 0.3% (or 2 Hz) of the best error, prefer the highest
-    fundamental - fewer, wider-spaced harmonics give the cleanest tone."""
-    if freqs in _b0_cache:
-        return _b0_cache[freqs]
+    Among choices within 0.5% (or 2 Hz) of the best error, prefer the highest
+    fundamental - fewer, wider-spaced harmonics give the cleanest tone.
+    snapped: freqs came from codec_tone_frequencies, so one that sits exactly
+    on a harmonic keeps that pitch. Not for raw tones: 788.5 Hz is exactly
+    the 12th harmonic of 65.7 Hz, a 56-harmonic frame, where the 2nd of
+    393.8 Hz is within 0.1%."""
+    key = (freqs, snapped)
+    if key in _b0_cache:
+        return _b0_cache[key]
     scored = []
     for b0 in range(208):
         f0 = 16000.0 / (b0 + 39.5)
@@ -427,18 +432,18 @@ def _best_b0(freqs) -> Optional[int]:
         err = max(abs(f - round(f / f0) * f0) for f in freqs)
         scored.append((err, -f0, b0))
     if not scored:
-        _b0_cache[freqs] = None
+        _b0_cache[key] = None
         return None
-    exact = [s for s in scored if s[0] < 0.01]
+    exact = [s for s in scored if s[0] < 0.01] if snapped else []
     if exact:
         # Already on the grid (e.g. produced by codec_tone_frequencies): keep
         # the highest exact fundamental, which is the one that produced it.
         choice = min(exact, key=lambda s: s[1])[2]
     else:
         best = min(s[0] for s in scored)
-        tol = max(best + 2.0, max(freqs) * 0.003)
+        tol = max(best + 2.0, max(freqs) * 0.005)
         choice = min((s for s in scored if s[0] <= tol), key=lambda s: s[1])[2]
-    _b0_cache[freqs] = choice
+    _b0_cache[key] = choice
     return choice
 
 
@@ -457,11 +462,11 @@ def tone_hint(center):
 
 def codec_tone_frequencies(freqs) -> tuple:
     """The frequencies IMBE will actually reproduce for these tones (nearest
-    harmonics of the chosen pitch, within ~0.4%). Generating tones at exactly
+    harmonics of the chosen pitch, within ~0.5%). Generating tones at exactly
     these frequencies means analysis and synthesis agree, so the tone level
     doesn't beat against the harmonic grid."""
     freqs = tuple(float(f) for f in freqs)
-    b0 = _best_b0(tuple(round(f, 1) for f in freqs))
+    b0 = _best_b0(tuple(round(f, 1) for f in freqs), snapped=False)
     if b0 is None:
         return freqs
     f0 = 16000.0 / (b0 + 39.5)
@@ -590,11 +595,19 @@ class PyIMBEEncoder:
           above everything else drives it into a frame-to-frame limit cycle
           (the tone's level wobbles even though the input is constant). A
           -30 dB floor keeps it stable: measured wobble drops to under 0.5 dB
-          with ~97% of the energy still on the tone."""
+          with ~97% of the energy still on the tone;
+        - give a tone harmonic in a band analysed as unvoiced its voiced
+          amplitude, so it isn't sent at the (lower) unvoiced estimate."""
         n = self.num_harms
         tones = {h - 1 for h in tone_harmonics if 1 <= h <= n}
         if not tones:
             return
+        M_num, M_den = self._harm_measure
+        for j in tones:
+            if not self.p_v_uv_dsn[j]:
+                # measured as an unvoiced band, whose amplitude formula reads
+                # 10-17 dB low once the band is made voiced (tones above ~2 kHz)
+                self.sa[j] = self._voiced_sa_calc(M_num[j], M_den[j])
         peak = max(self.sa[j] for j in tones)
         floor = max(1, peak >> 5)
         for j in range(n):
@@ -1142,6 +1155,7 @@ class PyIMBEEncoder:
 
         self.l_uv = uv_harms_cnt
         self.b_vec[1] = b1_vec
+        self._harm_measure = (M_num, M_den)       # for _shape_tone_frame
         self.b_vec[0] = shr(sub(self.ref_pitch, 0x1380), 7)
 
     # -- spectral amplitudes ---------------------------------------------

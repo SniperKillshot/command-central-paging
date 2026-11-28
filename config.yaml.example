@@ -93,11 +93,16 @@ encryption:
   #   - {kid: 0x201, algo: arc4, key: "<10 hex digits>", talkgroups: [503]}
 
 # Where pages can go. Each destination names a backend:
-#   mock - logs the page only; exercises the whole pipeline with no hardware
-#   p25  - P25 voice page to a talkgroup over the DVM FNE connection above:
-#          the message is spoken with the TTS voice (after an optional alert
-#          sound) and sent as a P25 group call. A destination may set its own
-#          voice:  voice: {engine: sapi, voice: "Microsoft Zira Desktop", rate: 110}
+#   mock       - logs the page only; exercises the whole pipeline with no hardware
+#   p25        - P25 voice page to a talkgroup over the DVM FNE connection above:
+#                the message is spoken with the TTS voice (after an optional alert
+#                sound) and sent as a P25 group call. A destination may set its own
+#                voice:  voice: {engine: sapi, voice: "Microsoft Zira Desktop", rate: 110}
+#   dvm_analog - the same page as an analog (FM) call to an analog talkgroup on
+#                the FNE, for a dvmbridge in analog mode to key its radio. No
+#                vocoder, so two-tone tones go out exact. See dvm_analog: below.
+#   radio      - the same page on a radio wired to this machine (radio: <id>
+#                from radios: below). Optional gain_db on any analog destination.
 # Phase 3 adds "cme" (Cisco CME paging-dn over SIP).
 paging_destinations:
   - id: "site-wide"
@@ -108,6 +113,41 @@ paging_destinations:
     name: "P25 Ops Talkgroup"
     backend: "p25"
     talkgroup: "1001"
+  # - id: "fire-analog"
+  #   name: "Fire (analog, via dvmbridge)"
+  #   backend: "dvm_analog"
+  #   talkgroup: "9001"
+  # - id: "fire-base"
+  #   name: "Fire base station"
+  #   backend: "radio"
+  #   radio: "base"
+
+# Analog calls over the FNE (backend dvm_analog). The talkgroup must be set up
+# on the FNE, and a dvmbridge in analog mode (sound card or UDP audio to an FM
+# radio/repeater) on the same talkgroup puts it on the air.
+dvm_analog:
+  source_id: 0             # 0 = use p25.source_id
+  grant_demand: true       # ask for a channel on the first frame, as dvmbridge's grantDemand
+  gain_db: 0               # pages are levelled to -28 dBFS; set dvmbridge's txAudioGain for FM deviation
+  max_call_seconds: 120
+
+# Radios wired to this machine (backend radio). Audio out a sound card (aplay
+# on Linux; the sounddevice package elsewhere), keyed by PTT:
+#   serial_rts / serial_dtr  port: /dev/ttyS0, /dev/ttyUSB0 or COM3 (on Linux
+#                            the service user needs the dialout group; elsewhere pyserial)
+#   cm108                    device: /dev/hidraw0, gpio: 3 (CM108/CM119 USB interfaces)
+#   none                     VOX
+# invert: true for an active-low PTT line.
+radios: []
+# radios:
+#   - id: base
+#     name: "Fire base station"
+#     device: "plughw:1,0"     # aplay -L lists them
+#     sample_rate: 48000
+#     gain_db: 0               # set for the transmitter's deviation
+#     ptt: {type: serial_rts, port: /dev/ttyS0}
+#     ptt_lead_ms: 300         # key-up time before the audio (raise for a repeater)
+#     ptt_tail_ms: 200
 
 # P25 voice calls.
 p25:
@@ -154,6 +194,24 @@ tts:
 # the file (letters, digits, _ and - only); a file named like a built-in
 # replaces it.
 sounds_dir: "sounds"
+
+# Two-tone (Motorola Quik-Call II) pagers. Each becomes an alert sound named
+# by its id: use it in a routing rule (sound: station_1), from the Paging
+# panel or the dispatch console (add it to dispatch.tones), with or without a
+# spoken message after it. Tones: a Quik-Call II code ("111"), group-tone
+# ("1-1", groups 1-6, 10, 11, tone 0-9) or Hz (433.7). Two tones = A for 1 s
+# then B for 3 s; one tone = a long tone for 8 s. stack: several pagers'
+# tones in one call.
+two_tone:
+  pagers: []
+  # pagers:
+  #   - {id: station_1, name: "Station 1", tones: ["111", "125"]}
+  #   - {id: all_call, name: "All call", tones: ["6-1"]}
+  #   - {id: both, name: "Stations 1 and 2", stack: [station_1, station_2]}
+  tone_a_ms: 1000
+  tone_b_ms: 3000
+  long_tone_ms: 8000
+  stack_gap_ms: 0          # silence between stacked pagers
 
 # Dispatch console (http://<host>:5000/dispatch): a tile per talkgroup showing
 # who is talking on it, with hold-to-talk, alert tones and spoken pages.

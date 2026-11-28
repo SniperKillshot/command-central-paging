@@ -49,6 +49,20 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         'piper_voices_dir': 'voices',
     },
     'sounds_dir': 'sounds',
+    'dvm_analog': {
+        'source_id': 0,             # 0 = p25.source_id
+        'grant_demand': True,
+        'gain_db': 0,
+        'max_call_seconds': 120,
+    },
+    'radios': [],
+    'two_tone': {
+        'tone_a_ms': 1000,
+        'tone_b_ms': 3000,
+        'long_tone_ms': 8000,
+        'stack_gap_ms': 0,
+        'pagers': [],
+    },
     'data_dir': 'data',
     'dispatch': {
         'talkgroups': [],

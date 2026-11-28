@@ -76,8 +76,8 @@ class P25Pager:
         parts = [dsp.silence(lead)]
         tracks = [blank(parts[0])]
         if sound:
-            audio, track = self.sounds.render_with_tones(sound)
-            parts.append(dsp.apply_gain_db(audio, float(self.settings.get('sound_gain_db', 0))))
+            sound_audio, track = self.sounds.render_with_tones(sound)
+            parts.append(dsp.apply_gain_db(sound_audio, float(self.settings.get('sound_gain_db', 0))))
             tracks.append(track)
         speech = None
         if audio is not None and len(audio):

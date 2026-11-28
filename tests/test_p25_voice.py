@@ -353,6 +353,17 @@ class VoiceSelectionTests(unittest.TestCase):
             self.assertEqual([(c[2], c[3]) for c in tts.calls], [('v1', 100), ('v2', 130), ('v1', 130)])
             self.assertEqual(SettingsStore(path, {}).get('tts')['voice'], 'v2')
 
+    def test_sound_then_speech_speaks_the_message(self):
+        tts = FakeTTS()
+        sounds = SoundLibrary('')
+        settings = {'lead_in_ms': 500, 'sound_gap_ms': 400, 'tail_ms': 300}
+        pager = P25Pager(settings, tts, sounds, lambda: {'engine': 'fake', 'voice': 'v1'})
+        audio = pager.render('one two three', sound='alert_tone')
+        self.assertEqual([c[0] for c in tts.calls], ['one two three'])
+        speech = 0.05 * 3 + 0.2
+        expected = 0.5 + sounds.render('alert_tone').size / dsp.RATE + 0.4 + speech + 0.3
+        self.assertAlmostEqual(audio.size / dsp.RATE, expected, delta=0.05)
+
 
 class PagingApiTests(unittest.TestCase):
     DESTS = [{'id': 'p25-ops', 'name': 'P25 Ops', 'backend': 'mock', 'talkgroup': '1001'}]

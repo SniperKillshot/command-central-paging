@@ -131,9 +131,11 @@ p25:
 #   sapi      Windows built-in voices (Windows only)
 #   cepstral  Cepstral Swift - "swift" on PATH, or set swift_path
 #   espeak    eSpeak NG - apt install espeak-ng
-#   piper     Piper neural TTS - pip install piper-tts, then put voice models
-#             (*.onnx + *.onnx.json, from huggingface.co/rhasspy/piper-voices)
-#             in piper_voices_dir
+#   piper     Piper neural TTS - put voice models (*.onnx + *.onnx.json, from
+#             huggingface.co/rhasspy/piper-voices) in piper_voices_dir, then
+#             pip install piper-tts, or (Alpine, where it won't install)
+#             apk add py3-onnxruntime espeak-ng - with no piper command the
+#             models are run in-process
 # The default voice below is used until one is picked on the dashboard (the
 # dashboard choice is saved in data_dir/settings.json and wins from then on).
 tts:

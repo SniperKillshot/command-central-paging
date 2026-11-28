@@ -7,7 +7,8 @@ engine's normal speed) mapped onto each engine's own scale.
   sapi      Windows built-in voices (System.Speech via Windows PowerShell)
   cepstral  Cepstral Swift ("swift" CLI) - the classic weather-radio voices
   espeak    eSpeak NG ("espeak-ng" CLI) - small, robotic, on every Linux
-  piper     Piper neural TTS ("piper" CLI + .onnx voice models) - best free quality
+  piper     Piper neural TTS ("piper" CLI + .onnx voice models) - best free quality;
+            without the CLI, run in-process by src/audio/piper_native.py
 """
 import logging
 import os
@@ -22,6 +23,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
+from src.audio import piper_native
 from src.audio.dsp import read_wav
 
 logger = logging.getLogger(__name__)
@@ -205,6 +207,7 @@ class EspeakEngine(Engine):
 class PiperEngine(Engine):
     name = 'piper'
     label = 'Piper (neural)'
+    _native_ok = None
 
     def _exe(self):
         return self.settings.get('piper_path') or shutil.which('piper') or ''
@@ -212,8 +215,34 @@ class PiperEngine(Engine):
     def _voices_dir(self):
         return self.settings.get('piper_voices_dir') or 'voices'
 
+    def _native(self):
+        """No piper CLI: run the models in-process (src/audio/piper_native.py)."""
+        if self._native_ok is None:
+            self._native_ok = piper_native.available()
+            if self._native_ok:
+                logger.info('TTS piper: no piper command - using libespeak-ng + onnxruntime directly')
+        return self._native_ok
+
     def available(self):
-        return bool(self._exe()) and os.path.isdir(self._voices_dir())
+        return os.path.isdir(self._voices_dir()) and bool(self._exe() or self._native())
+
+    def synthesize(self, text, voice, rate=100):
+        if self._exe():
+            return super().synthesize(text, voice, rate)
+        model = self._model(voice)
+        try:
+            v = piper_native.load_voice(model)
+            return v.synthesize(text, 100 / max(rate, 10)), v.sample_rate
+        except piper_native.PiperNativeError as e:
+            raise TTSError(str(e)) from e
+        except Exception as e:      # onnxruntime errors: a broken or incompatible model
+            raise TTSError(f'piper: {e}'[:300]) from e
+
+    def _model(self, voice):
+        model = os.path.join(self._voices_dir(), f'{voice}.onnx')
+        if not voice or not os.path.exists(model):
+            raise TTSError(f"piper voice model '{voice}' not found in {self._voices_dir()}")
+        return model
 
     def _list_voices(self):
         out = []
@@ -226,9 +255,7 @@ class PiperEngine(Engine):
         return out
 
     def _synth_to_file(self, text, text_path, out_path, voice, rate):
-        model = os.path.join(self._voices_dir(), f'{voice}.onnx')
-        if not voice or not os.path.exists(model):
-            raise TTSError(f"piper voice model '{voice}' not found in {self._voices_dir()}")
+        model = self._model(voice)
         cmd = [self._exe(), '--model', model, '--output_file', out_path,
                '--length_scale', f'{100 / max(rate, 10):.3f}']
         r = _run(cmd, stdin=text.encode('utf-8'))

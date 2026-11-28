@@ -162,7 +162,15 @@ installed:
 | `sapi` | Windows built-in voices (Windows only) |
 | `cepstral` | Cepstral Swift - the classic weather-radio voices |
 | `espeak` | eSpeak NG - `apt install espeak-ng`; robotic but everywhere |
-| `piper` | Piper neural voices - `pip install piper-tts`, models in `voices/` |
+| `piper` | Piper neural voices - the most natural free option; see below |
+
+**Piper voices.** Put each voice's `.onnx` and `.onnx.json` files in `voices/`
+(from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices),
+e.g. `en/en_US/lessac/medium`). To run them, either `pip install piper-tts`
+(Windows, glibc Linux), or, where that won't install (Alpine: no musl wheels),
+just `apk add py3-onnxruntime espeak-ng` - with no `piper` command,
+Command Central Paging runs the models itself with onnxruntime and the system
+libespeak-ng (1.52 or later).
 
 ### Alert sounds
 
